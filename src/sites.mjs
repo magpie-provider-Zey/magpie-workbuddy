@@ -8,7 +8,7 @@ import { WORKBUDDY_ICON } from "./workbuddy-icon.mjs"
 
 const CN_MODELS = [
   ["auto", "Auto", 168000],
-  ["hy4-preview-f", "Hy4 preview", 1000000, ["high"]],
+  ["hy4-preview-f", "Hy4-Preview-F", 1000000, ["high"]],
   ["hy3", "Hy3", 192000, ["low", "high"]],
   ["hy3-x", "Hy3-X", 192000, ["low", "high"]],
   // 2026-12-17 指纹（3489 模型实验室）：workbuddy/deepseek-v4.1-flash 判为 1214。
@@ -20,18 +20,18 @@ const CN_MODELS = [
   ["glm-5.1", "GLM-5.1", 200000],
   ["glm-5v-turbo", "GLM-5v-Turbo", 200000],
   ["minimax-m3", "MiniMax-M3", 512000],
-  ["kimi-k3-1", "Kimi-K3", 1000000, ["low", "high", "xhigh"]],
+  ["kimi-k3-1", "Kimi-K3-1", 1000000, ["low", "high", "xhigh"]],
   ["kimi-k2.7", "Kimi-K2.7-Code", 256000],
   ["kimi-k2.6", "Kimi-K2.6", 256000],
   ["deepseek-v4-pro", "Deepseek-V4-Pro", 1000000, ["none", "high", "xhigh"]],
 ]
 
 const AI_MODELS = [
-  ["default-model", "Default", 176000],
-  ["fast-model", "Fast", 200000],
-  ["balanced-model", "Balanced", 256000],
-  ["primary-model", "Primary", 272000],
-  ["deep-model", "Deep", 176000],
+  ["default-model", "Default Model", 176000],
+  ["fast-model", "Fast Model", 200000],
+  ["balanced-model", "Balanced Model", 256000],
+  ["primary-model", "Primary Model", 272000],
+  ["deep-model", "Deep Model", 176000],
   ["gpt-5.5", "GPT-5.5", 1000000],
   ["gpt-5.4", "GPT-5.4", 272000],
   ["gpt-5.3-codex", "GPT-5.3-Codex", 272000],
@@ -152,8 +152,9 @@ export function agentOf(site = SITES.workbuddy) {
 export function publicModelOf(site, rawId) {
   const map = site?.modelIds
   if (!map || typeof rawId !== "string" || !rawId) return null
+  const text = rawId.trim()
   const prefix = site?.id ? `${site.id}/` : ""
-  const bare = prefix && rawId.startsWith(prefix) ? rawId.slice(prefix.length) : rawId
+  const bare = prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text
   if (map[bare]) return map[bare]
   for (const spec of Object.values(map)) {
     if (spec?.id === bare || spec?.apiId === bare) return spec
@@ -161,14 +162,113 @@ export function publicModelOf(site, rawId) {
   return null
 }
 
-// canonicalModelIdOf：公开 id 或旧 id → 模型表里的公开 id；无映射原样返回。
-export function canonicalModelIdOf(site, rawId) {
-  const spec = publicModelOf(site, rawId)
-  return spec ? spec.id : rawId
+// bareModelIdOf strips the provider's own prefix ("workbuddy/…") when present.
+function bareModelIdOf(site, rawId) {
+  const text = String(rawId ?? "").trim()
+  const prefix = site?.id ? `${site.id}/` : ""
+  return prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text
 }
 
-// upstreamModelIdOf：公开 id 或旧 id → 上游 API 收的真实 id；无映射原样返回。
+// canonicalModelIdOf：公开 id 或旧 id → 模型表里的公开 id；无映射时也剥掉
+// provider 前缀，回声与 served 只写裸公开 id。
+export function canonicalModelIdOf(site, rawId) {
+  if (typeof rawId !== "string") return rawId
+  const text = rawId.trim()
+  if (!text) return rawId
+  const spec = publicModelOf(site, text)
+  return spec ? spec.id : bareModelIdOf(site, text)
+}
+
+// upstreamModelIdOf：公开 id 或旧 id → 上游 API 收的真实 id；无映射时剥掉
+// provider 前缀，避免把带前缀的 id 发给上游。
 export function upstreamModelIdOf(site, rawId) {
-  const spec = publicModelOf(site, rawId)
-  return spec ? spec.apiId : rawId
+  if (typeof rawId !== "string") return rawId
+  const text = rawId.trim()
+  if (!text) return rawId
+  const spec = publicModelOf(site, text)
+  return spec ? spec.apiId : bareModelIdOf(site, text)
+}
+
+// ---- model metadata rules -------------------------------------------------
+//
+// 上下文、tag 与显示名的统一规则，runtime / models / context 共用：
+//   · 真实上下文 >= 1,000,000 统一写 1,000,000（前端 ctxShort 才显示 1M，
+//     而不是 1,048,576 的 1.0M）；
+//   · 不足 1M 保留真实值，并用模型 tag 写 Math.round(context/1000)+"K"；
+//   · 上游已有 tag 时合并为 "K · 原tag"（紧凑形式 "K·原tag"），总长 <= 16；
+//   · 显示名的字母数字串必须包含公开 id 的字母数字串（前端 rawId 规则），
+//     否则前端会把 id 作为小字露出。
+
+export const ONE_MILLION = 1_000_000
+export const MODEL_TAG_MAX = 16
+
+export function normalizeContext(raw) {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return undefined
+  return n >= ONE_MILLION ? ONE_MILLION : n
+}
+
+export function contextTagOf(context) {
+  const n = Number(context)
+  if (!Number.isFinite(n) || n <= 0 || n >= ONE_MILLION) return ""
+  const thousands = Math.round(n / 1000)
+  return thousands > 0 ? `${thousands}K` : ""
+}
+
+function wellFormedText(value) {
+  const text = String(value ?? "")
+  return typeof text.toWellFormed === "function" ? text.toWellFormed() : text
+}
+
+function tagCodePoints(text) {
+  return Array.from(text)
+}
+
+function tagLengthOf(text) {
+  return tagCodePoints(text).length
+}
+
+export function clipModelTag(value) {
+  const text = wellFormedText(value).trim()
+  const points = tagCodePoints(text)
+  if (points.length <= MODEL_TAG_MAX) return text
+  // 按 code point 截断：Array.from 把代理对当作一个字符，绝不切出孤立代理。
+  return `${points.slice(0, MODEL_TAG_MAX - 1).join("")}…`
+}
+
+export function modelTagOf(context, existingTag = "") {
+  const original = wellFormedText(existingTag).trim()
+  const ctxTag = contextTagOf(context)
+  if (!ctxTag) return clipModelTag(original)
+  if (!original) return ctxTag
+  const spaced = `${ctxTag} · ${original}`
+  if (tagLengthOf(spaced) <= MODEL_TAG_MAX) return spaced
+  const compact = `${ctxTag}·${original}`
+  if (tagLengthOf(compact) <= MODEL_TAG_MAX) return compact
+  return clipModelTag(compact)
+}
+
+export function idKeyOf(value) {
+  return String(value ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+}
+
+export function displayNameOf(id, rawName) {
+  const modelId = String(id ?? "").trim()
+  const raw = String(rawName ?? "").trim()
+  if (!modelId) return raw
+  if (!raw) return modelId
+  const idKey = idKeyOf(modelId)
+  if (!idKey || idKeyOf(raw).includes(idKey)) return raw
+  const rawKey = idKeyOf(raw)
+  if (rawKey && idKey.startsWith(rawKey)) {
+    const missing = idKey.length - rawKey.length
+    const matches = [...modelId.matchAll(/[\p{L}\p{N}]/gu)]
+    if (missing > 0 && matches.length >= missing) {
+      const start = matches[matches.length - missing].index
+      const suffix = modelId.slice(start).trim()
+      const candidate = suffix ? `${raw} ${suffix}` : raw
+      if (idKeyOf(candidate).includes(idKey)) return candidate
+    }
+  }
+  return `${raw} (${modelId})`
 }

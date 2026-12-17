@@ -148,6 +148,36 @@ export async function runDoctor({
           "AI 限量表含新公开 id",
           "FREE_WINDOW_AI 缺 deepseek-v4.1-flash-1214-sg",
         )
+        const sites = loaded._internal?.SITES ?? {}
+        const alnum = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")
+        const catalog = [sites.workbuddy, sites["workbuddy-ai"]].filter(Boolean).flatMap((site) => Object.values(internal.configModels?.(site) ?? {}))
+        add(
+          catalog.length > 0 &&
+            catalog.every((m) => m.limit?.context === 1000000 || (m.limit?.context > 0 && m.limit.context < 1000000 && m.tag === `${Math.round(m.limit.context / 1000)}K`)),
+          "上下文规范化：>=1M 写 1,000,000，<1M 写 K tag",
+          "configModels 上下文/tag 规则异常",
+        )
+        const missingCtx = internal.configModels?.({ ...sites.workbuddy, models: [["no-context", "No-Context"]] })
+        add(
+          missingCtx?.["no-context"]?.limit === undefined && missingCtx?.["no-context"]?.tag === undefined,
+          "不确定上下文时省略 limit / tag",
+          "缺少上下文却写了 limit 或 tag",
+        )
+        add(
+          catalog.every((m) => m.tag === undefined || m.tag.length <= 16),
+          "模型 tag 不超过 16 字",
+          "存在超过 16 字的模型 tag",
+        )
+        add(
+          catalog.every((m) => alnum(m.name).includes(alnum(m.id))),
+          "静态显示名包含公开 id 字母数字",
+          "静态显示名缺公开 id 字母数字",
+        )
+        add(
+          internal.isModelAvailable?.({ id: "x", disabled: true }) === false && internal.isModelAvailable?.({ id: "x" }) === true,
+          "账号可用性过滤规则可用",
+          "isModelAvailable 异常",
+        )
       } catch (error) {
         add(false, "runtime 模块可加载（模型映射检查）", String(error?.message ?? error))
       }
@@ -188,6 +218,12 @@ export async function runDoctor({
         { site: { id: "workbuddy", models: [] }, labels: echo.knownEchoLabelsOf({ models: [] }) },
       )
       add(result === true, "回声/思考双写规则可用", "rewritePayload 未命中")
+      const raw = { model: "some-upstream-raw-id", choices: [{ message: { content: "ok" } }] }
+      add(
+        echo.rewritePayload(raw, "glm-5.3", { site: { id: "workbuddy", models: [] } }) === true && raw.model === "glm-5.3",
+        "成功响应 model 统一写回请求的公开 id",
+        "未知 / raw id 回声未写回",
+      )
     } catch (error) {
       add(false, "echo-model 可加载", String(error?.message ?? error))
     }

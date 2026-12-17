@@ -15,7 +15,8 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { gzipSync } from "node:zlib"
 
-import { SITES, agentOf, canonicalModelIdOf, publicModelOf, upstreamModelIdOf } from "../sites.mjs"
+import { SITES, agentOf, canonicalModelIdOf, clipModelTag, contextTagOf, displayNameOf, modelTagOf, normalizeContext, publicModelOf, upstreamModelIdOf } from "../sites.mjs"
+import { isModelAvailable, isModelExplicitlyUnavailable } from "../models.mjs"
 import { fetchCompensation, claimCompensation, compensationOf, describeCompensationFailure } from "./bonus.mjs"
 import { GrowthError, createGrowth } from "./growth.mjs"
 import { redactText } from "../redact.mjs"
@@ -3144,6 +3145,19 @@ function variants(efforts) {
   return Object.fromEntries((efforts ?? []).map((e) => [e, { reasoningEffort: e }]))
 }
 
+// limitOf builds a model's limit from real upstream values only: context is
+// normalized (>= 1M → 1,000,000 so the frontend draws "1M"), output is written
+// only when it is a finite positive number. Missing values are left out, never
+// guessed as 0.
+function limitOf(context, output) {
+  const limit = {}
+  const ctx = normalizeContext(context)
+  if (ctx !== undefined) limit.context = ctx
+  const out = Number(output)
+  if (Number.isFinite(out) && out > 0) limit.output = out
+  return Object.keys(limit).length ? limit : null
+}
+
 // configModels is the site's own list as a provider's models, each on the
 // API it is served on: a Claude model on Messages, the rest on chat.
 // A model declared here (before an account's list is read, for a key
@@ -3153,17 +3167,21 @@ function variants(efforts) {
 // kimi-k3 with a two-colour PNG named both colours (plugins#572). Declared
 // text-only, as before, every model read as one that can't see.
 function configModels(site) {
-  return Object.fromEntries(site.models.map(([rawId, staticName, context, efforts]) => {
+  return Object.fromEntries(site.models.map(([rawId, staticName, rawContext, efforts, staticTag]) => {
     // 站点映射按 provider 区分：workbuddy-ai 的 -sg 对外是公开 id，上游 id
     // 留在 apiId；国服 modelIds 为空，原样使用静态表 id 与名称。
     const pub = publicModelOf(site, rawId)
     const id = pub ? pub.id : rawId
     const apiId = pub ? pub.apiId : rawId
-    const name = pub ? pub.name : staticName
+    const name = displayNameOf(id, pub ? pub.name : staticName)
+    const context = normalizeContext(rawContext)
+    const tag = modelTagOf(context, staticTag)
+    const limit = limitOf(context, undefined)
     return [id, {
       name,
       ...(pub ? { apiId } : {}),
-      limit: { context, output: 0 },
+      ...(limit ? { limit } : {}),
+      ...(tag ? { tag } : {}),
       tool_call: true,
       attachment: !textOnly(site, apiId),
       modalities: { input: textOnly(site, apiId) ? ["text"] : ["text", "image"], output: ["text"] },
@@ -3190,17 +3208,27 @@ function modelOf(site, provider, m) {
   // api.id is what the host sends upstream: the mapped upstream id for a public
   // model id (workbuddy-ai's -sg), the model's own id otherwise.
   const apiId = m.apiId ?? m.id
+  const context = normalizeContext(m.context)
+  const limit = limitOf(context, m.output)
+  const existingTag = typeof m.tag === "string" ? m.tag.trim() : ""
+  const ctxTag = contextTagOf(context)
+  // liveModels already merged the context tag; only merge a raw upstream tag
+  // when it doesn't already carry the same K prefix.
+  const tag = existingTag && ctxTag && existingTag.startsWith(ctxTag)
+    ? clipModelTag(existingTag)
+    : modelTagOf(context, existingTag)
   return {
     id: m.id,
     providerID: provider.id,
-    name: m.name,
+    name: displayNameOf(m.id, m.name),
     apiId,
     api: { id: apiId, url: nativeOf(site, apiId) ? apiMessages(site) : api(site), npm: nativeOf(site, apiId) ? NPM_MESSAGES : NPM },
     status: "active",
     headers: {},
     options: {},
     cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    limit: { context: m.context ?? 0, output: m.output ?? 0 },
+    ...(limit ? { limit } : {}),
+    ...(tag ? { tag } : {}),
     capabilities: {
       temperature: true,
       reasoning: !!m.efforts?.length,
@@ -3406,18 +3434,83 @@ function scopedModelsOf(page) {
   }).filter(Boolean)
 }
 
-// isChatLike is Jet Hub's filter for rows that must never reach a chat
-// model picker: auto/default aliases, NES/completion helpers, tiny-output
-// models, and text-to-image generators. Only the extended catalogue uses
-// it; the default path stays byte-compatible with the community cli list.
-function isChatLike(d) {
+function tagTextOf(raw, keys) {
+  if (typeof raw === "string" || typeof raw === "number") return String(raw).trim()
+  if (raw && typeof raw === "object") {
+    for (const key of keys) {
+      const text = typeof raw[key] === "string" ? raw[key].trim() : ""
+      if (text) return text
+    }
+  }
+  return ""
+}
+
+// upstreamTagOf reads a row's own display tag(s) from `tags` (array or string)
+// and `tag`, so the context K tag can be merged without losing existing words
+// such as "craft". Context-like K/M tags and unavailable markers (vip/lock/...)
+// are skipped: the former is derived from maxInputTokens, the latter is not a
+// display label. The result is clipped and made surrogate-safe by modelTagOf.
+function upstreamTagOf(d) {
+  const texts = []
+  const collect = (raw, keys) => {
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        const text = tagTextOf(item, keys)
+        if (text) texts.push(text)
+      }
+      return
+    }
+    const text = tagTextOf(raw, keys)
+    if (text) texts.push(text)
+  }
+  collect(d?.tags, ["label", "value", "name", "text", "code", "type"])
+  collect(d?.tag, ["label", "value", "name", "text"])
+  const seen = new Set()
+  const parts = []
+  for (const text of texts) {
+    if (/^\d+(?:[.,]\d+)?\s*[KM]$/i.test(text)) continue
+    if (!isModelAvailable({ id: "tag", tags: [text] })) continue
+    const key = text.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    parts.push(text)
+  }
+  return parts.join(" · ")
+}
+
+// isChatRow is the non-chat shape filter shared by isChatLike and the rawIds
+// fallback: aliases, NES/completion helpers, tiny-output models and
+// text-to-image/video generators never belong in a chat picker.
+// keepAliases lets the /v3/config cli list keep WorkBuddy's own auto/default
+// aliases while still dropping images, helpers and tiny-output rows.
+function isChatRow(d, { keepAliases = false } = {}) {
   const id = String(d?.id ?? "")
-  if (id === "auto" || id === "default") return false
+  if (!keepAliases && (id === "auto" || id === "default")) return false
   if (/^(nes-|completion-|codewise-)/.test(id)) return false
   if (d?.supportsExtra === true) return false
   if (Number(d?.maxOutputTokens) > 0 && Number(d.maxOutputTokens) <= 256) return false
-  if (Array.isArray(d?.tags) && d.tags.some((t) => /-(to|from)-(image|video)$/.test(String(t)))) return false
+  const tagTexts = []
+  for (const raw of [d?.tags, d?.tag]) {
+    if (typeof raw === "string") {
+      if (raw.trim()) tagTexts.push(raw.trim())
+    } else if (Array.isArray(raw)) {
+      for (const item of raw) {
+        const text = typeof item === "string" ? item : item?.value ?? item?.name ?? item?.label ?? item?.code ?? ""
+        if (typeof text === "string" && text.trim()) tagTexts.push(text.trim())
+      }
+    }
+  }
+  if (tagTexts.some((tag) => /-(to|from)-(image|video)$/i.test(tag))) return false
   return true
+}
+
+// isChatLike is Jet Hub's filter for rows that must never reach a chat
+// model picker: auto/default aliases, NES/completion helpers, tiny-output
+// models, text-to-image generators, and rows the account can't use. Only
+// the extended catalogue uses the whole list filter; the default path keeps
+// the community cli surface (auto stays) but still drops unavailable rows.
+function isChatLike(d, opts = {}) {
+  return isChatRow(d) && isModelAvailable(d, opts)
 }
 
 // liveModels reads /v3/config, and with the wider catalogue on also the
@@ -3425,7 +3518,7 @@ function isChatLike(d) {
 // config's cli agent misses; config stays authoritative for prices and
 // promotions. A config with no cli models falls back to scoped even when
 // the switch is off, so a stale config can never produce an empty provider.
-async function liveModels(site, a, { scoped = false } = {}) {
+async function liveCatalog(site, a, { scoped = false } = {}) {
   let base
   let wide
   let baseError
@@ -3464,67 +3557,140 @@ async function liveModels(site, a, { scoped = false } = {}) {
       })
     }
   }
+  // 显式禁用/不可用的模型 id（含公开 id 与上游 apiId）：这些模型永不列出，
+  // 也永远本地拦截不发上游；回退只放宽账号/套餐门槛，不放过它们。
+  const blocked = new Set()
+  for (const [detailId, d] of details) {
+    if (!d || !isModelExplicitlyUnavailable(d)) continue
+    blocked.add(detailId)
+    const pub = publicModelOf(site, detailId)
+    if (pub) {
+      blocked.add(pub.id)
+      if (pub.apiId) blocked.add(pub.apiId)
+    }
+  }
   // ids: with the extended catalogue on, scoped's usable rows first, then
   // config's agent-referenced and remaining usable rows — Jet Hub's union,
   // with non-chat rows filtered. With it off, config's cli list is the only
   // list: the community-compatible surface must never widen just because
   // config carries craft-only / image / internal rows.
+  const pagePlan =
+    pages
+      .map((p) => p?.plan ?? p?.planName ?? p?.account?.plan ?? p?.account?.planName)
+      .find((x) => typeof x === "string" && x.trim()) ?? ""
+  const plan = String(a?.plan ?? a?.planName ?? pagePlan).trim()
+  const rawIds = []
+  const addRaw = (id) => {
+    if (typeof id !== "string" || !id || rawIds.includes(id)) return
+    rawIds.push(id)
+  }
   const ids = []
   const add = (id) => {
     if (typeof id !== "string" || !id || ids.includes(id)) return
     ids.push(id)
   }
   if (wide) {
-    // config's cli list first, unfiltered and in its own order: it is exactly
-    // what the desktop client shows, and `auto` is only ever in it. Scoped then
-    // appends the rows config does not have.
+    // config's cli list first, in its own order: it is exactly what the
+    // desktop client shows, and `auto` is only ever in it. Non-chat rows in
+    // that list (text-to-image etc.) are still filtered; scoped then appends
+    // the rows config does not have.
     for (const agent of base?.agents ?? []) {
       if (agent.name !== "cli") continue
-      for (const id of agent.models ?? []) add(id)
+      for (const id of agent.models ?? []) {
+        addRaw(id)
+        if (isChatRow(details.get(id) ?? { id }, { keepAliases: true })) add(id)
+      }
     }
     for (const agent of wide.agents ?? []) {
       if (agent.name !== "cli" && agent.name !== "craft") continue
       for (const id of agent.models ?? []) {
-        if (isChatLike(details.get(id) ?? { id })) add(id)
+        addRaw(id)
+        if (isChatLike(details.get(id) ?? { id }, { plan })) add(id)
       }
     }
-    for (const d of scopedModelsOf(wide)) if (isChatLike(d)) add(d.id)
+    for (const d of scopedModelsOf(wide)) {
+      addRaw(d.id)
+      if (isChatLike(d, { plan })) add(d.id)
+    }
   } else {
     for (const agent of base?.agents ?? []) {
       if (agent.name !== "cli") continue
-      for (const id of agent.models ?? []) add(id)
+      for (const id of agent.models ?? []) {
+        addRaw(id)
+        if (isChatRow(details.get(id) ?? { id }, { keepAliases: true })) add(id)
+      }
     }
   }
   const promotions = pages.map((p) => p.modelPromotions).find(Array.isArray) ?? []
-  const out = []
-  for (const upstreamId of ids) {
-    const d = details.get(upstreamId)
-    // 公开 id 与上游 id 按 provider 映射：workbuddy-ai 的 deepseek-v4.1-flash-sg
-    // 对外是 deepseek-v4.1-flash-1214-sg + 选定显示名，apiId 记上游真实 id；
-    // 国服无映射，id 与名称照旧。能力/上下文/倍率/effort 都从上游明细原样取。
-    const pub = publicModelOf(site, upstreamId)
-    const id = pub ? pub.id : upstreamId
-    const m = { id, name: pub ? pub.name : (d?.name || upstreamId) }
-    if (pub) m.apiId = pub.apiId
-    if (d) {
-      m.context = d.maxInputTokens
-      m.output = d.maxOutputTokens
-      m.images = d.supportsImages === true && !textOnly(site, upstreamId)
-      Object.assign(m, priceOf(d, promotions))
-      const es = effortsOf(d, site, upstreamId)
-      if (es.length) {
-        const canOff = d.reasoning?.canDisableThinking
-        const off = (!d.onlyReasoning && (canOff == null || canOff)) || OFF_TAKEN.has(upstreamId) || OFF_TAKEN.has(id)
-        m.efforts = [...(off ? ["none"] : []), ...es]
-        const def = defaultEffortOf(d, es)
-        if (def) m.effort = def
+  // 账号级可用模型白名单（若上游目录页给出）：只认显式字段，过滤后为空回退原目录。
+  const allowlist = new Set()
+  for (const page of pages) {
+    for (const key of ["availableModels", "availableModelIds", "entitledModels", "usableModels"]) {
+      const list = page?.[key]
+      if (!Array.isArray(list)) continue
+      for (const item of list) {
+        const id = typeof item === "string" ? item : item?.id ?? item?.modelId ?? item?.model
+        if (typeof id === "string" && id.trim()) allowlist.add(id.trim())
       }
     }
-    out.push(m)
   }
+  const build = (list, { allowlist: gateAllowlist = true, plan: gatePlan = true } = {}) => {
+    const out = []
+    for (const upstreamId of list) {
+      const d = details.get(upstreamId)
+      // 公开 id 与上游 id 按 provider 映射：workbuddy-ai 的 deepseek-v4.1-flash-sg
+      // 对外是 deepseek-v4.1-flash-1214-sg + 选定显示名，apiId 记上游真实 id；
+      // 国服无映射，id 与名称照旧。能力/上下文/倍率/effort 都从上游明细原样取。
+      const pub = publicModelOf(site, upstreamId)
+      const id = pub ? pub.id : upstreamId
+      // 显式禁用/不可用：无论是否回退都不列出；账号/套餐门槛（allowlist、
+      // requiredPlan）只在回退时放宽。
+      if (d && isModelExplicitlyUnavailable(d)) continue
+      if (gateAllowlist && allowlist.size && !allowlist.has(upstreamId) && !allowlist.has(id)) continue
+      if (d && !isModelAvailable(d, { plan, ignorePlan: !gatePlan })) continue
+      const m = { id, name: displayNameOf(id, pub ? pub.name : (d?.name || upstreamId)) }
+      if (pub) m.apiId = pub.apiId
+      if (d) {
+        const context = normalizeContext(d.maxInputTokens)
+        if (context !== undefined) m.context = context
+        const output = Number(d.maxOutputTokens)
+        if (Number.isFinite(output) && output > 0) m.output = output
+        const upstreamTag = upstreamTagOf(d)
+        const tag = modelTagOf(context, upstreamTag)
+        if (tag) m.tag = tag
+        m.images = d.supportsImages === true && !textOnly(site, upstreamId)
+        Object.assign(m, priceOf(d, promotions))
+        const es = effortsOf(d, site, upstreamId)
+        if (es.length) {
+          const canOff = d.reasoning?.canDisableThinking
+          const off = (!d.onlyReasoning && (canOff == null || canOff)) || OFF_TAKEN.has(upstreamId) || OFF_TAKEN.has(id)
+          m.efforts = [...(off ? ["none"] : []), ...es]
+          const def = defaultEffortOf(d, es)
+          if (def) m.effort = def
+        }
+      }
+      out.push(m)
+    }
+    return out
+  }
+  // rawIds 兜底也必须经过 isChatRow 的非 chat 过滤：text-to-image 等行
+  // 无论可用性如何都不能作为聊天模型列出；过滤后仍为空则按空目录抛错。
+  const rawChatIds = rawIds.filter((id) => isChatRow(details.get(id) ?? { id }))
+  // 账号权限/可用性过滤回退链：
+  //   1) 候选 ids（账号 allowlist + 套餐 requiredPlan + 显式可用性）
+  //   2) rawChatIds（同上，扩到完整候选集）
+  //   3) rawChatIds 只放宽账号/套餐门槛（allowlist 与 requiredPlan）；
+  //      显式禁用/不可用（disabled/available/status/tags 等）永不重新列出。
+  // 列表在存在可用模型时不为空；全部显式禁用时按空目录抛错，由调用方回退
+  // last-good / 静态表（静态表同样剔除显式不可用条目）。
+  let out = build(ids)
+  if (!out.length) out = build(rawChatIds)
+  if (!out.length) out = build(rawChatIds, { allowlist: false, plan: false })
   // An empty catalogue is a failure, not a provider with zero models:
-  // callers then fall back to the last snapshot / static table.
-  if (!out.length) throw new Error(`${site.name}'s catalogue listed no cli models`)
+  // callers then fall back to the last snapshot / static table. liveCatalog
+  // still returns the blocked set so the loader can refuse a disabled model
+  // even when it was the only row; liveModels throws as before.
+  if (!out.length) return { models: out, blocked }
   // tell apart models the config names alike. workbuddy-ai's
   // deepseek-v4.1-flash-sg already has its own public name
   // ("DeepSeek V4.1 Flash 1214 (SG)"), so it no longer collides with
@@ -3539,7 +3705,39 @@ async function liveModels(site, a, { scoped = false } = {}) {
     const rest = m.id.startsWith(id + "-") ? m.id.slice(id.length + 1) : ""
     m.name = `${m.name} (${rest ? rest.toUpperCase() : m.id})`
   }
-  return out
+  return { models: out, blocked }
+}
+
+// liveModels is the account's model list itself; the loader reads the same
+// catalogue's blocked ids through liveCatalog so an explicitly disabled row
+// is never sent upstream.
+async function liveModels(site, a, opts = {}) {
+  const { models } = await liveCatalog(site, a, opts)
+  if (!models.length) throw new Error(`${site.name}'s catalogue listed no cli models`)
+  return models
+}
+
+// staticModelKeysOf is the ids the site's built-in snapshot already knows
+// (raw ids, public ids and upstream apiIds). A chat that names one of them
+// and names its own effort doesn't force a /v3/config read just to look for
+// an unavailability flag; a cached catalogue is still checked.
+function staticModelKeysOf(site) {
+  const keys = new Set()
+  for (const [rawId] of site?.models ?? []) {
+    if (!rawId) continue
+    keys.add(String(rawId))
+    const pub = publicModelOf(site, rawId)
+    if (pub) {
+      keys.add(pub.id)
+      if (pub.apiId) keys.add(pub.apiId)
+    }
+  }
+  for (const [key, spec] of Object.entries(site?.modelIds ?? {})) {
+    keys.add(key)
+    if (spec?.id) keys.add(spec.id)
+    if (spec?.apiId) keys.add(spec.apiId)
+  }
+  return keys
 }
 
 // ---- the growth centre --------------------------------------------------------
@@ -3783,6 +3981,22 @@ function notFree(site, model, why) {
   })
 }
 
+// notAvailable is the answer to a request for a model the account's own
+// catalogue marks disabled/unavailable: it is refused before anything is
+// sent upstream. Its 404/model_not_found words make magpie rest the model
+// alone and ask another provider of it, not rest the account.
+function notAvailable(site, model) {
+  const msg = `model ${model || "(none)"} is disabled or unavailable on ${site.name}; request not sent upstream`
+  return new Response(JSON.stringify({ error: { message: msg, type: "invalid_request_error", code: "model_not_found" } }), {
+    status: 404,
+    headers: {
+      "content-type": "application/json",
+      "X-Magpie-Sign-In": "kept",
+      [KIND_HEADER]: "model_unavailable",
+    },
+  })
+}
+
 // compensationHeaders mirrors Jet Hub's minimal user-centre header set:
 // Bearer + product attribution + enterprise, with no chat-only
 // X-Agent/X-Stainless headers. This endpoint is on the web origin, so its
@@ -3824,28 +4038,39 @@ function makePlugin(site) {
   // listed is the account's live list: TTL + single-flight + last-good on
   // failure (never cached); allowStale=false for the FREE_ONLY gate so a stale
   // price can never let a paid model through.
-  const listed = async (a, fresh = false, allowStale = true) => {
+  const catalogOf = async (a, fresh = false, allowStale = true) => {
     const key = cacheKey(a)
     const scoped = magpie?.option?.(site.id, EXTENDED_CATALOG) === true
-    return catalogCache.read(key, () => liveModels(site, a, { scoped }), { fresh, allowStale })
+    return catalogCache.read(key, () => liveCatalog(site, a, { scoped }), { fresh, allowStale })
   }
-  // effortList is the list a chat's default effort is read from
-  // (withDefaultEffort): listed's, or null when there is none to read — a
-  // key WorkBuddy's CLI reads no config with (as models does), or a read
-  // that failed within PRICE_TTL, so a config that can't be read costs a
-  // chat one try a minute, not one each
+  const listed = async (a, fresh = false, allowStale = true) => {
+    const { models } = await catalogOf(a, fresh, allowStale)
+    return models
+  }
+  // catalogFor is the account's catalogue (models + explicitly blocked ids)
+  // for the chat path: null for a key whose CLI reads no config, or when a
+  // read failed within PRICE_TTL (one try a minute, not one on every chat).
   const unlisted = new Map()
-  const effortList = async (a) => {
+  const catalogFor = async (a) => {
     if (a.source === "key" && !remoteConfig(a.key)) return null
     const k = cacheKey(a)
     if (Date.now() - (unlisted.get(k) ?? 0) < PRICE_TTL) return null
     try {
-      return await listed(a)
+      return await catalogOf(a)
     } catch {
       unlisted.set(k, Date.now())
       if (unlisted.size > 64) unlisted.delete(unlisted.keys().next().value)
       return null
     }
+  }
+  // effortList is the list a chat's default effort is read from
+  // (withDefaultEffort): catalogFor's models, or null when there is none to
+  // read — a key WorkBuddy's CLI reads no config with (as models does), or a
+  // read that failed within PRICE_TTL, so a config that can't be read costs a
+  // chat one try a minute, not one each
+  const effortList = async (a) => {
+    const catalog = await catalogFor(a)
+    return catalog?.models ?? null
   }
   const freeOnly = () => magpie?.option?.(site.id, FREE_ONLY) === true
   const compensationOn = () => site.compensation === true && magpie?.option?.(site.id, AUTO_COMPENSATION) === true
@@ -3872,6 +4097,35 @@ function makePlugin(site) {
     const free = ms.filter((m) => m.free)
     if (!free.length) throw new Error(`${site.name} lists no free model, and "Free models only" is on`)
     return free
+  }
+  // usableStatic is the built-in list with explicit disabled/unavailable rows
+  // removed. Account/plan gates are relaxed (ignorePlan) because a static
+  // fallback has no account plan to match; with no unavailable fields (the
+  // normal case) the same object is returned. If every entry is explicitly
+  // unavailable an empty map is returned — never the full table again.
+  const usableStatic = (models) => {
+    if (!models || typeof models !== "object") return models
+    const entries = Object.entries(models)
+    const usable = entries.filter(([, m]) => isModelAvailable(m, { ignorePlan: true }))
+    if (usable.length === entries.length) return models
+    return Object.fromEntries(usable)
+  }
+  // Static fallback must also honour the live catalogue's explicitly blocked
+  // ids (public id, upstream apiId, raw id), otherwise a live all-disabled
+  // catalogue falls back to static rows that still contain those ids.
+  const staticFallback = (models, blocked) => {
+    const base = usableStatic(models)
+    if (!base || !blocked || !blocked.size) return base
+    return Object.fromEntries(Object.entries(base).filter(([id, m]) => {
+      const keys = [
+        id,
+        m?.apiId,
+        m?.api?.id,
+        upstreamModelIdOf(site, id),
+        upstreamModelIdOf(site, m?.apiId ?? id),
+      ].filter(Boolean)
+      return !keys.some((key) => blocked.has(key))
+    }))
   }
   return {
     config: async (config) => {
@@ -3900,32 +4154,32 @@ function makePlugin(site) {
           const a = keyAccount(auth)
           if (!a || !remoteConfig(a.key)) {
             if (freeOnly()) throw new Error(`${site.name} lists no prices for this key, and "Free models only" is on`)
-            return provider.models
+            return usableStatic(provider.models)
           }
-          let ms
+          let catalog
           try {
-            ms = await listed(a, true, !freeOnly())
+            catalog = await catalogOf(a, true, !freeOnly())
           } catch (e) {
             if (freeOnly()) throw e
-            return provider.models
+            return staticFallback(provider.models)
           }
-          if (!ms.length && !freeOnly()) return provider.models
-          return Object.fromEntries(onlyFree(ms).map((m) => [m.id, modelOf(site, provider, m)]))
+          if (!catalog.models.length && !freeOnly()) return staticFallback(provider.models, catalog.blocked)
+          return Object.fromEntries(onlyFree(catalog.models).map((m) => [m.id, modelOf(site, provider, m)]))
         }
-        if (auth?.type !== "oauth" || !(auth.access || auth.source)) return provider.models
-        let ms
+        if (auth?.type !== "oauth" || !(auth.access || auth.source)) return staticFallback(provider.models)
+        let catalog
         try {
           const a = await current(site, client, auth)
-          ms = await listed(a, true, !freeOnly())
+          catalog = await catalogOf(a, true, !freeOnly())
         } catch (e) {
           // with the switch on, a list without prices would offer models
           // that cost credits: the failure goes up, and magpie keeps the
           // list it had
           if (freeOnly()) throw e
-          return provider.models
+          return staticFallback(provider.models)
         }
-        if (!ms.length && !freeOnly()) return provider.models
-        return Object.fromEntries(onlyFree(ms).map((m) => [m.id, modelOf(site, provider, m)]))
+        if (!catalog.models.length && !freeOnly()) return staticFallback(provider.models, catalog.blocked)
+        return Object.fromEntries(onlyFree(catalog.models).map((m) => [m.id, modelOf(site, provider, m)]))
       },
     },
     auth: {
@@ -4025,6 +4279,7 @@ function makePlugin(site) {
           baseURL: "",
           apiKey: "",
           async fetch(input, init) {
+            if (init?.signal?.aborted || (input instanceof Request && input.signal?.aborted)) return abortResponse(site)
             const stored = await getAuth()
             const keyed = stored?.type === "api" ? keyAccount(stored) : null
             if (stored?.type !== "oauth" && !keyed) throw new Error(`${site.name} isn't signed in`)
@@ -4054,27 +4309,54 @@ function makePlugin(site) {
             let chat, changed, names
             ;({ body, chat, changed, names } = prepared(body, native))
             if (native) names = {}
+            // 请求 model 只读一次，供 free_only、显式禁用拦截与回声归一使用：
+            // magpie 传给 loader 的 body.model 是 api.id（上游真实 id），直接
+            // 调用的客户端可能给公开 id、旧 id 别名或带 provider 前缀的 id；
+            // native 请求的 body 可能是 bytes（prepared 不解析），这里单独解一次。
+            const rawModel =
+              typeof chat?.model === "string"
+                ? chat.model
+                : (() => {
+                    const parsed = chatOf(typeof body === "string" ? body : bodyString(body))
+                    return typeof parsed?.model === "string" ? parsed.model : ""
+                  })()
+            const requestedModel = rawModel ? canonicalModelIdOf(site, rawModel) : ""
             // the switch is checked before anything is sent: a model not
             // free, or one whose price can't be read, never reaches
-            // WorkBuddy. The model is read off the chat parsed above; a body
-            // prepared leaves unread (bytes on Messages) is read for it.
+            // WorkBuddy.
             if (freeOnly()) {
-              const model = (chat ?? chatOf(typeof body === "string" ? body : bodyString(body)))?.model
               // 旧 id 别名与公开 id 命中同一模型；国服无映射，原样比较。
-              const wanted = canonicalModelIdOf(site, model)
+              const wanted = requestedModel
               let list
               try {
                 list = await listed(a, false, false)
               } catch (e) {
-                return notFree(site, model, e?.message ?? String(e))
+                return notFree(site, rawModel, e?.message ?? String(e))
               }
-              if (!list.some((m) => m.id === wanted && m.free)) return notFree(site, model)
+              if (!list.some((m) => m.id === wanted && m.free)) return notFree(site, rawModel)
             }
             // a chat that names no effort is asked at the model's default,
             // as WorkBuddy's client asks it (withDefaultEffort); with no
             // list to read (effortList) the chat goes as it came
             const completion = !native && isCompletion(req ? req.url : input, chat)
             if (completion && chat && !namesEffort(chat) && withDefaultEffort(chat, await effortList(a))) changed = true
+            // 显式禁用/不可用模型本地拒绝（404），不调用上游 chat：目录里的
+            // blocked 集合含公开 id 与上游 apiId。优先用已缓存目录；未缓存时
+            // 非 native 一律补读一次（包括静态表认识的模型，因为 live 目录可能
+            // 把它标成 disabled）。目录读不到时不因目录故障拦聊天。
+            if (rawModel) {
+              const rawTrim = rawModel.trim()
+              const upstream = upstreamModelIdOf(site, rawModel)
+              let catalog = catalogCache.peek(cacheKey(a))
+              // native Messages requests keep their own contract (they never
+              // read the catalogue for the chat route); a cached catalogue
+              // still counts.
+              if (!catalog && !native) catalog = await catalogFor(a)
+              const blocked = catalog?.blocked
+              if (blocked && (blocked.has(rawTrim) || blocked.has(requestedModel) || blocked.has(upstream))) {
+                return notAvailable(site, rawModel)
+              }
+            }
             chatHeaders(site, headers)
             let who = scopeOf(a)
             let ids = attendChat(headers, chat, session, who)
@@ -4154,11 +4436,6 @@ function makePlugin(site) {
             }
             // a model known to turn tool results then the user's message away
             // gets the empty reply between them up front (see endsAfterTools)
-            const model = chat?.model
-            // magpie 传给 loader 的 body.model 是 api.id（上游真实 id），直接调用的
-            // 客户端可能给公开 id 或旧 id 别名：三者都归一到模型表的公开 id，
-            // 成功响应的 model 回声按公开 id 写回，magpie 的 swapped 检测才不会误判。
-            const requestedModel = typeof model === "string" ? canonicalModelIdOf(site, model) : ""
             // 同一模型的旧 id 别名与公开 id 共用行为集合（endsAfterTools 等）
             const modelKey = requestedModel
             // a system prompt WorkBuddy refused before goes as the user's
@@ -4510,4 +4787,4 @@ async function explained(res) {
 export { SITES, makePlugin }
 
 // for tests
-export const _internal = { makePlugin, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }
+export const _internal = { makePlugin, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, limitOf, normalizeContext, modelTagOf, displayNameOf, isModelAvailable, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }

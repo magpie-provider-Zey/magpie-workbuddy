@@ -183,7 +183,7 @@ test("运行时 provider.models：并发 single-flight；失败后回退 last-go
     code: 0,
     data: {
       agents: [{ name: "cli", models: ["glm-live"] }],
-      models: [{ id: "glm-live", name: "GLM Live", maxInputTokens: 1000, maxOutputTokens: 100, credits: "x0.00" }],
+      models: [{ id: "glm-live", name: "GLM Live", maxInputTokens: 1000, maxOutputTokens: 32000, credits: "x0.00" }],
     },
   }
   for (const [plugin, site] of [

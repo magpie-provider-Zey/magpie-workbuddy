@@ -145,6 +145,12 @@ function fakeFetchSequence(reply) {
   let count = 0
   const original = globalThis.fetch
   globalThis.fetch = async (url, init) => {
+    const target = String(url)
+    if (target.includes("/v3/config") || target.includes("/console/enterprises/personal/models")) {
+      return new Response(JSON.stringify({ code: 0, data: {} }), {
+        headers: { "content-type": "application/json" },
+      })
+    }
     count += 1
     return reply(url, init, count)
   }

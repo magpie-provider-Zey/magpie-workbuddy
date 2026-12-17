@@ -44,19 +44,33 @@ test("WorkBuddy AI's deepseek-v4.1-flash keeps the config's million", async () =
   expect(m["deepseek-v4.1-flash-sg"]).toBeUndefined()
 })
 
-test("a context the config gives is what is listed, whatever its size", async () => {
+test("a context >= 1M is normalized to 1,000,000; a smaller one keeps its real value with a K tag", async () => {
   const cfg = structuredClone(configs.workbuddy)
-  for (const d of cfg.data.models) if (d.id === "deepseek-v4.1-flash") d.maxInputTokens = 1048576
+  for (const d of cfg.data.models) {
+    if (d.id === "deepseek-v4.1-flash") d.maxInputTokens = 1048576
+    if (d.id === "glm-5.3-flash") d.maxInputTokens = 960000
+  }
   globalThis.fetch = async () => new Response(JSON.stringify(cfg))
   const out = await _internal.liveModels(_internal.SITES.workbuddy, { access: "a", uid: "u" })
-  expect(out.find((m) => m.id === "deepseek-v4.1-flash").context).toBe(1048576)
+  const big = out.find((m) => m.id === "deepseek-v4.1-flash")
+  expect(big.context).toBe(1000000)
+  expect(big.tag).toBeUndefined()
+  const small = out.find((m) => m.id === "glm-5.3-flash")
+  expect(small.context).toBe(960000)
+  expect(small.tag).toBe("960K")
 })
 
-test("neither build caps a model below its config", () => {
+test("neither build caps a model below its config; static contexts are normalized with K tags", () => {
   for (const site of ["workbuddy", "workbuddy-ai"]) {
     expect(_internal.SITES[site].contextCap).toBeUndefined()
     const listed = _internal.configModels(_internal.SITES[site])
-    for (const [id, , context] of _internal.SITES[site].models) expect(listed[id].limit.context).toBe(context)
+    for (const [id, , context] of _internal.SITES[site].models) {
+      const expected = context >= 1000000 ? 1000000 : context
+      expect(listed[id].limit.context).toBe(expected)
+      expect("output" in listed[id].limit).toBe(false)
+      if (expected >= 1000000) expect(listed[id].tag).toBeUndefined()
+      else expect(listed[id].tag).toBe(`${Math.round(expected / 1000)}K`)
+    }
   }
   expect(_internal.configModels(_internal.SITES.workbuddy)["deepseek-v4.1-flash"].limit.context).toBe(1000000)
 })

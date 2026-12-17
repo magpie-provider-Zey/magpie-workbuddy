@@ -97,6 +97,17 @@ export function createCatalogCache({
       return task
     },
 
+    /**
+     * 不触发 loader 的只读查看：TTL 内有值则返回，否则 undefined。
+     * @param {string} key
+     */
+    peek(key) {
+      assertKey(key)
+      const entry = entries.get(key)
+      if (!entry) return undefined
+      return now() - entry.at < ttlMs ? entry.value : undefined
+    },
+
     clear(key) {
       if (key === undefined) {
         entries.clear()

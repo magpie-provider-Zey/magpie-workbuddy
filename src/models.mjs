@@ -5,17 +5,21 @@
 
 import { BASE, SDK } from "./context.mjs"
 import { contextOf as lookupContext } from "./model-context.mjs"
+import { displayNameOf, modelTagOf, normalizeContext } from "./sites.mjs"
 
 /** 默认条目工厂：和 `context.mjs` 的 `staticModels()` 造出来的形状完全一致 */
 export function defaultEntry(id, name, vision, opts = {}) {
-  const { rate = 0, free = false, context } = opts
+  const { rate = 0, free = false, context, tag } = opts
+  const ctx = normalizeContext(context)
+  const modelTag = modelTagOf(ctx, tag)
   return {
     id,
-    name,
+    name: displayNameOf(id, name),
     api: { id, url: BASE, npm: SDK },
     status: "active",
     cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    ...(typeof context === "number" ? { limit: { context, output: 64_000 } } : {}),
+    ...(ctx !== undefined ? { limit: { context: ctx } } : {}),
+    ...(modelTag ? { tag: modelTag } : {}),
     capabilities: {
       temperature: true,
       reasoning: true,
@@ -62,6 +66,189 @@ const IMAGE_LIKE = /(^|[-_/])(image|imagen|imagine|dall-e|flux|seedream|cogview|
  */
 const LIST_IMAGE_MODELS = false
 
+// Token-boundary match: a tag like "block-context", "prepaid" or "unlocked"
+// must not be read as "lock"/"paid". Only a whole word (or a delimited word)
+// marks the row unavailable.
+const UNAVAILABLE_TAG_RE =
+  /(?:^|[^a-z0-9])(?:vip|lock(?:ed)?|pay|paid|payment|premium|disabled|unavailable|forbidden|blocked|suspended|denied)(?:$|[^a-z0-9])/i
+const UNAVAILABLE_STATUS = new Set([
+  "disabled",
+  "unavailable",
+  "inactive",
+  "offline",
+  "locked",
+  "forbidden",
+  "denied",
+  "blocked",
+  "suspended",
+  "none",
+  "false",
+  "hidden",
+])
+
+// Case-insensitive field lookup: upstream rows differ between `status` and
+// `Status`, `disabled` and `Disabled`; exact key still wins.
+function fieldOf(obj, name) {
+  if (!obj || typeof obj !== "object") return undefined
+  if (Object.prototype.hasOwnProperty.call(obj, name)) return obj[name]
+  const lower = name.toLowerCase()
+  for (const key of Object.keys(obj)) {
+    if (key.toLowerCase() === lower) return obj[key]
+  }
+  return undefined
+}
+
+function tagTextsOf(m) {
+  const out = []
+  for (const key of ["tags", "tag"]) {
+    const raw = fieldOf(m, key)
+    if (typeof raw === "string") {
+      const text = raw.trim()
+      if (text) out.push(text)
+      continue
+    }
+    if (!Array.isArray(raw)) continue
+    for (const item of raw) {
+      if (typeof item === "string" || typeof item === "number") {
+        const text = String(item).trim()
+        if (text) out.push(text)
+      } else if (item && typeof item === "object") {
+        for (const field of ["value", "name", "label", "code", "type"]) {
+          const text = typeof fieldOf(item, field) === "string" ? fieldOf(item, field).trim() : ""
+          if (text) out.push(text)
+        }
+      }
+    }
+  }
+  return out
+}
+
+function flagIsFalse(value) {
+  if (value === false || value === 0) return true
+  if (typeof value !== "string") return false
+  const text = value.trim().toLowerCase()
+  if (text === "no" || text === "off" || text === "0") return true
+  return UNAVAILABLE_STATUS.has(text)
+}
+
+function flagIsTrue(value) {
+  return value === true || value === 1 || (typeof value === "string" && /^(?:true|1|yes|on|disabled|unavailable)$/i.test(value.trim()))
+}
+
+function planFieldValue(m) {
+  // 空值（null / undefined / '' / false）不是套餐需求，继续看后面的字段；
+  // 例如 { requiredPlan: '', requiredPlanName: 'pro' } 应按 pro 处理。
+  for (const key of ["requiredPlan", "requiredPlanCode", "requiredPlanName", "requiredTier", "minimumPlan", "minPlan"]) {
+    const value = fieldOf(m, key)
+    if (value == null || value === false) continue
+    if (typeof value === "string" && value.trim() === "") continue
+    return value
+  }
+  return undefined
+}
+
+function requiredPlansOf(m) {
+  const raw = planFieldValue(m)
+  if (raw == null || raw === false || raw === "") return []
+  const list = Array.isArray(raw) ? raw : [raw]
+  return list
+    .map((item) => {
+      if (item === true) return "*"
+      if (item === false || item == null) return ""
+      if (typeof item === "object") return fieldOf(item, "name") ?? fieldOf(item, "id") ?? fieldOf(item, "code") ?? ""
+      return item
+    })
+    .map((item) => String(item ?? "").trim())
+    .filter(Boolean)
+}
+
+function planKeyOf(value) {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9一-鿿]+/g, "")
+}
+
+function planMatches(required, mine) {
+  const requiredText = String(required ?? "").trim()
+  if (requiredText === "*") return false
+  const need = planKeyOf(requiredText)
+  const have = planKeyOf(mine)
+  if (!need) return true
+  if (!have) return false
+  // 只允许账户套餐覆盖需求套餐：Pro Max 满足 Pro，Pro 不满足 Pro Max。
+  return have === need || have.includes(need)
+}
+
+/**
+ * 账号可用性过滤：只认上游明确给出的字段，不凭模型名猜测。
+ *   · disabled / available=false / visible=false / presentation.visible=false 等明确状态；
+ *   · tags 里的 vip / lock / pay / paid / premium / disabled / unavailable；
+ *   · requiredPlan 类字段：有账号套餐信息时匹配，拿不到套餐信息时保守过滤；
+ *     `ignorePlan: true` 只放宽账号/套餐门槛，显式禁用/不可用仍然过滤，
+ *     供过滤为空回退与本地拦截使用（显式禁用/不可用永不重新列出、永不放行）。
+ */
+export function isModelAvailable(m, { plan = "", ignorePlan = false } = {}) {
+  if (!m || typeof m !== "object") return false
+  if (
+    flagIsTrue(fieldOf(m, "disabled")) ||
+    flagIsTrue(fieldOf(m, "isDisabled")) ||
+    flagIsTrue(fieldOf(m, "unavailable")) ||
+    flagIsFalse(fieldOf(m, "enabled")) ||
+    flagIsFalse(fieldOf(m, "isEnabled"))
+  ) {
+    return false
+  }
+  if (flagIsFalse(fieldOf(m, "available")) || flagIsFalse(fieldOf(m, "isAvailable"))) return false
+  if (flagIsFalse(fieldOf(m, "visible")) || flagIsFalse(fieldOf(m, "show"))) return false
+  const presentation = fieldOf(m, "presentation")
+  if (presentation && typeof presentation === "object") {
+    if (
+      flagIsFalse(fieldOf(presentation, "visible")) ||
+      flagIsTrue(fieldOf(presentation, "disabled")) ||
+      flagIsFalse(fieldOf(presentation, "available"))
+    ) {
+      return false
+    }
+  }
+  if (
+    flagIsFalse(fieldOf(m, "access")) ||
+    flagIsFalse(fieldOf(m, "permission")) ||
+    flagIsFalse(fieldOf(m, "entitled")) ||
+    flagIsFalse(fieldOf(m, "hasAccess")) ||
+    flagIsFalse(fieldOf(m, "hasPermission")) ||
+    flagIsFalse(fieldOf(m, "canUse")) ||
+    flagIsFalse(fieldOf(m, "usable"))
+  ) {
+    return false
+  }
+  // status / availability / accessStatus 三个字段各自独立检查，不能只读第一个非空。
+  for (const key of ["status", "availability", "accessStatus"]) {
+    const value = fieldOf(m, key)
+    if (value == null) continue
+    if (flagIsFalse(value)) return false
+    if (typeof value === "object") {
+      const nested = fieldOf(value, "status") ?? fieldOf(value, "value") ?? fieldOf(value, "state")
+      if (nested != null && flagIsFalse(nested)) return false
+      continue
+    }
+    const text = typeof value === "string" ? value.trim().toLowerCase() : ""
+    if (text && UNAVAILABLE_STATUS.has(text)) return false
+  }
+  if (tagTextsOf(m).some((tag) => UNAVAILABLE_TAG_RE.test(tag))) return false
+  if (ignorePlan) return true
+  const required = requiredPlansOf(m)
+  if (required.length && !required.some((need) => planMatches(need, plan))) return false
+  return true
+}
+
+/**
+ * 上游显式禁用/不可用（disabled / available=false / status / vip 等）：
+ * 不看账号套餐门槛，也不受过滤为空回退放宽。目录列出与 loader 本地拦截共用。
+ */
+export function isModelExplicitlyUnavailable(m) {
+  return !isModelAvailable(m, { ignorePlan: true })
+}
+
 /**
  * 上游给的模型能不能被用户真正选中。
  * 实测：有的平台「注册表」有 26 个、真正能调的只有 9 个 —— 比少给更糟的是多给。
@@ -71,9 +258,8 @@ export function isUsable(m) {
   if (!id) return false
   if (NOT_CHAT.test(id)) return false
   if (!LIST_IMAGE_MODELS && IMAGE_LIKE.test(id)) return false
-  // VIP / 锁定：选中必报错，直接不列
-  const tags = Array.isArray(m?.tags) ? m.tags : []
-  if (tags.some((t) => /vip|lock|pay|premium/i.test(String(t?.value ?? t)))) return false
+  // VIP / 锁定 / 明确不可用：选中必报错，直接不列
+  if (!isModelAvailable(m)) return false
   return true
 }
 
@@ -146,6 +332,7 @@ export function buildModels(live, points, entry = defaultEntry) {
       rate: price.known ? price.rate : 0,
       free: !!price.free,
       context: contextOf(m.id),
+      tag: m.tag,
     })
   }
 

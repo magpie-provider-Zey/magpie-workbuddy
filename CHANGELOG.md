@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## 0.1.8-local.20261218-catalog-r5 — 2026-12-18 第五轮定点修复（回退 / 本地拦截 / 大首帧嗅探）
+
+- **显式禁用/不可用不再因回退重新列出**：`liveModels` 回退链保留显式可用性过滤（`disabled` / `enabled:false` / `available:false` / `visible:false` / `show:false` / `presentation.*` / `access:false` / `status` / `availability` / `accessStatus` / `tags` 不可用标记等），只放宽账号/token 套餐 `allowlist` 与 `requiredPlan` 门槛；全部显式禁用时按空目录失败。静态兜底同样剔除显式不可用条目，全过滤时返回空表而非原表（套餐门槛在静态兜底可放宽）。更新 `tests/model-catalog-rules.test.mjs` 中把回退保留禁用项写成预期的旧断言。
+- **loader 本地拦截**：账号目录（含公开 id 与上游 `apiId`）中显式禁用/不可用的模型在 loader 直接返回 404 `model_not_found`，不调用上游 chat；新增 `disabled:true` / `status:unavailable` / `tags:["vip"]` 且 `chatCalls=0` 回归；冷缓存、静态已知模型且客户端自带 effort 的普通聊天也先读一次目录，已 abort 的请求不再发任何网络。目录读取失败时不因目录故障拦聊天；native Messages 保持不冷读目录的契约（已缓存目录仍参与拦截）。
+- **缺 content-type 的大首帧 SSE**：`sniffBodyKind` 遇到未闭合的 JSON `data:` 首帧时继续读到事件闭合或 64 KiB 硬上限，不再因 1024 字符嗅探上限或 16 块上限把大首帧误判为纯文本；补 1500+ 字符首帧分两块及 20 字节分块（>16 块）回归。
+- **静态回退过滤 live 禁用集合**：`provider.models` 拿不到可用 live 模型时，静态兜底按 live `blocked` 集合过滤公开 id/上游 apiId/raw id，不再把显式禁用模型从静态表重新列出。
+- **测试**：Node 282 通过 / 0 失败；社区兼容回归 318 通过 / 0 失败；`npm run check` 46 项通过 / 0 失败。
+- **未验证**：未重启网关、未 `magpie plugin off/on`、未同步已安装目录、未发真实上游请求。
+
+## 0.1.8-local.20261218-catalog-fix — 2026-12-18 第四轮定点修复（SSE 判定 / tags 数组 / 回退清理）
+
+- **SSE 判定收紧**：`echo-model.mjs` 的 `bodyKindOf` 只有在 `data:` 负载是完整可解析 JSON 或 `data: [DONE]` 时才判为 SSE；缺 `content-type` 或 `text/plain` 时，以 `:` 或 `data: note` 开头的普通文本不再误判 SSE、不追加 `[DONE]`，原样返回；补 `tests/echo-sse.test.mjs` 回归。
+- **上游 tags 数组合并**：`upstreamTagOf` 同时读取 `tags` 数组与 `tag`，把非上下文 tag（如 `craft`、`限时免费`）合并进模型 tag；上下文数字 tag 与 `vip` 等不可用标记跳过；沿用 `modelTagOf` / `clipModelTag` 的 ≤16 字上限与 code point 截断，代理对安全。`hy3`（192K + `tags: ["craft"]`）→ `192K · craft`，`glm-5.2`（1M + `tags: ["craft"]`）→ `craft`；更新 `tests/model-catalog-rules.test.mjs` 与 README。
+- **回退链清理**：`liveModels` 去掉与 `build(rawChatIds, false)` 完全等价的重复 `build(chatIdsOf(rawIds), false)` 兜底并注明等价语义；`a/b` 全禁用回退行为在第四轮保持不变（第五轮已改为只放宽账号/套餐门槛，不再重新列出显式禁用项）。
+- **测试**：Node 277 通过 / 0 失败；`npm run check` 46 项通过 / 0 失败。
+
+## 0.1.8-local.20261218-catalog — 2026-12-18 上下文 / Tag / 可用性过滤与回显归一
+
+**按审计结果修复模型目录与成功响应回显**
+
+- **上下文与 tag**：真实上下文 ≥ 1,000,000 统一写 `limit.context = 1,000,000`（前端显示 `1M`，不再因 `1,048,576` 显示 `1.0M`）；不足 1M 保留真实值并写模型 `tag = Math.round(context/1000)+"K"`（如 `960K`、`400K`、`272K`、`116K`、`40K`）；上游已有 tag 合并为 `K · 原tag`（紧凑形式 `K·原tag`，总长 ≤ 16 字）；1M 模型不加 K tag，仅保留上游非空 tag；上下文缺失不写 `limit.context` 与上下文 tag；`limit.output` 仅在有限正数时写，去掉 `output: 0` / `context: 0` 占位与 `output: 64_000` 猜测。接入 `configModels` / `liveModels` / `modelOf` / `defaultEntry` / `staticModels`。
+- **显示名**：统一校验显示名的字母数字串包含公开模型 id 的字母数字串（前端 `rawId` 规则）；静态表修正 `hy4-preview-f`、`kimi-k3-1`、`default-model`、`fast-model`、`balanced-model`、`primary-model`、`deep-model`，实时上游缺 id 的名字自动补后缀或 `(id)`。
+- **账号可用性过滤**：新增 `isModelAvailable`，按上游明确字段过滤 `disabled` / `enabled:false` / `available:false` / `visible:false` / `show:false` / `presentation.visible:false` / `access:false` / `status` / `availability` / `accessStatus` 任一不可用、`tags` 中按整词边界匹配的 `vip` / `lock` / `locked` / `pay` / `paid` / `premium` / `disabled` / `unavailable`（不误删 `block-context`、`prepaid`、`unlocked`）、`requiredPlan` 类套餐字段（只认账户套餐覆盖需求的方向：`Pro Max` 满足 `Pro`，`Pro` 不满足 `Pro Max`）与目录页可用模型白名单；默认路径与增强路径都生效；过滤结果为空时回退未过滤原目录（候选→原始目录；rawIds 兜底仍经过 isChatLike 非 chat 过滤，不列出 text-to-image；第五轮已改为只放宽账号/套餐门槛，不再重新列出显式禁用/不可用项），静态 `provider.models` 也剔除明确不可用条目并在全过滤时回退原表（第五轮改为：静态全过滤返回空表）。无法获知权限字段时不凭猜测删模型。
+- **回显归一**：`servedEchoModelFor` / `rewritePayload` / `rewriteSseEvent` / `normalizeSuccessResponse` 改为把响应 `model` 统一写回请求的裸公开 id（`canonicalModelIdOf` 对未映射 id 也剥掉 provider 前缀）；loader 对字符串 / bytes / native Messages 都提取并归一 `requestedModel`；流式每帧（含 usage 帧）、非流式 JSON、Anthropic `message_start.message.model` 全部改写；响应缺 `content-type` 或 `text/plain` 时先嗅探 JSON / SSE，嗅探与 JSON 主体读取受首包 / 空闲超时约束（超时返回 504 错误帧）；保留 reasoning 双写、SSE 结构与超时逻辑。
+- **测试**：Node 249 → 271（新增 `tests/model-catalog-rules.test.mjs` 与第二轮复核回归；更新 `echo-sse`、`model-id-alias` 的回显断言；社区 `deepseek-flash` 的 1048576 断言改为 1,000,000 + 960K tag）；社区兼容回归 318 条全部通过。
+- **文档**：README 更新回显与模型目录规则；CHANGELOG 新增本节；版本号保持 `0.1.8`。
+- **未验证**：未重启网关、未 `magpie plugin off/on`、未发真实上游请求、未同步已安装目录；上游是否提供 `availableModels` / `requiredPlan` 等字段待真机会话核对。
+
 ## 0.1.8-local.20261217-id — 2026-12-17 模型 id 清理（第四轮）
 
 **公开模型 id 清理（UI 显示名对齐 marvis / bohr）与回显归一**

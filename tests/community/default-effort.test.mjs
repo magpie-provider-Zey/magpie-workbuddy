@@ -75,7 +75,7 @@ test("a DeepSeek chat that names no effort goes at the config's default, as Work
   expect(sent.filter((s) => s.url.endsWith("/v3/config"))).toHaveLength(1)
 })
 
-test("an effort the client named goes as it came, none too, and the list isn't read for it", async () => {
+test("an effort the client named goes as it came, none too; the list is read once for availability", async () => {
   const sent = serve()
   const opts = await loader()
   for (const e of ["none", "low", "max"]) await ask(opts, "deepseek-v4.1-flash", { reasoning_effort: e })
@@ -83,7 +83,7 @@ test("an effort the client named goes as it came, none too, and the list isn't r
   const chats = chatsOf(sent).map((c) => JSON.parse(c.text))
   expect(chats.map((c) => c.reasoning_effort)).toEqual(["none", "low", "max", undefined])
   expect(chats[3].reasoning).toEqual({ effort: "low" })
-  expect(sent.filter((s) => s.url.endsWith("/v3/config"))).toHaveLength(0)
+  expect(sent.filter((s) => s.url.endsWith("/v3/config"))).toHaveLength(1)
 })
 
 test("a model that takes no effort, or whose default its levels don't hold, gets none", async () => {

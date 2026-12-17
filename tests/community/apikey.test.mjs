@@ -114,7 +114,7 @@ for (const [plugin, site, url] of [
 // keys (shouldLoadRemoteConfig); any other key keeps the built-in list
 test("models: a ck_ key asks /v3/config with the key's headers, another key asks nothing", async () => {
   const sent = record(() =>
-    Response.json({ code: 0, data: { agents: [{ name: "cli", models: ["glm-9"] }], models: [{ id: "glm-9", name: "GLM-9", maxInputTokens: 1000, maxOutputTokens: 100 }] } }),
+    Response.json({ code: 0, data: { agents: [{ name: "cli", models: ["glm-9"] }], models: [{ id: "glm-9", name: "GLM-9", maxInputTokens: 1000, maxOutputTokens: 32000 }] } }),
   )
   const hooks = await WorkBuddyAuthPlugin({ client: {} })
   const provider = { id: "workbuddy", models: { builtin: { id: "builtin" } } }

@@ -111,8 +111,14 @@ test("两区登录方式与选项里没有邀请码 / 验证码自动流程", as
 test("loader 按账号节流：连续两次请求的起点至少相隔默认最小间隔", async () => {
   const times = []
   const original = globalThis.fetch
-  globalThis.fetch = async () => {
-    times.push(Date.now())
+  globalThis.fetch = async (url) => {
+    const target = String(url)
+    if (target.includes("/v3/config") || target.includes("/console/enterprises/personal/models")) {
+      return new Response(JSON.stringify({ code: 0, data: {} }), {
+        headers: { "content-type": "application/json" },
+      })
+    }
+    if (target.includes("/v2/chat/completions")) times.push(Date.now())
     return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
   }
   try {

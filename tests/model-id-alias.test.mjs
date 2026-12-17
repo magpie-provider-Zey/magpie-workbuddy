@@ -189,7 +189,7 @@ test("configModels 按 provider 映射（静态表若列出上游 id）", () => 
   const syntheticCn = { ...SITES.workbuddy, models: [[OLD_ID, "Deepseek-V4.1-Flash", 1000000, ["none", "low", "high", "max"]]] }
   const cn = _internal.configModels(syntheticCn)
   assert.deepEqual(Object.keys(cn), [OLD_ID])
-  assert.equal(cn[OLD_ID].name, "Deepseek-V4.1-Flash")
+  assert.equal(cn[OLD_ID].name, "Deepseek-V4.1-Flash sg")
   assert.equal(cn[OLD_ID].apiId, undefined)
 })
 
@@ -229,10 +229,10 @@ test("loader 出站：AI 公开 id 与旧 id 都发上游 deepseek-v4.1-flash-sg
     assert.equal(byAlias.body.reasoning_effort, "high", "旧 id 别名也走默认 effort")
     assert.equal(byAlias.json.model, NEW_ID, "magpie 传 api.id（旧 id）给 loader 时回声也写回公开 id")
 
-    // 另一真实模型不被混同：请求 deepseek-v4.1-flash，上游若回 -sg 是真实换模型，必须透传
+    // 另一真实模型：上游若回 -sg，响应 model 统一写回请求的公开 id，不泄漏 raw id
     const other = await ask(aiOpts, aiUrl, "deepseek-v4.1-flash")
     assert.equal(other.body.model, "deepseek-v4.1-flash")
-    assert.equal(other.json.model, OLD_ID, "非等价回声不重写，让 swapped 检测可见")
+    assert.equal(other.json.model, "deepseek-v4.1-flash", "回声统一写回请求的公开 id，不泄漏上游 raw id")
 
     const cn = await WorkBuddyAuthPlugin({ client: {} })
     const cnOpts = await cn.auth.loader(async () => ({ type: "api", key: KEY }))
@@ -282,17 +282,25 @@ test("free_only：公开 id 与旧别名按同一模型的付费状态拦下，�
   }
 })
 
-test("回声规则与显示名标签：AI 认新公开 id / 上游 id / 旧显示名；国服标签与行为不变", () => {
+test("回声规则与显示名标签：统一写回请求的公开 id；显示名映射保留", () => {
   const ai = SITES["workbuddy-ai"]
   const cn = SITES.workbuddy
   assert.equal(servedEchoModelFor(OLD_ID, NEW_ID, { site: ai }), NEW_ID)
   assert.equal(servedEchoModelFor(`workbuddy-ai/${OLD_ID}`, NEW_ID, { site: ai }), NEW_ID)
   assert.equal(servedEchoModelFor(NEW_NAME, NEW_ID, { site: ai }), NEW_ID)
   assert.equal(servedEchoModelFor("Deepseek-V4.1-Flash (sg)", NEW_ID, { site: ai }), NEW_ID)
-  assert.equal(servedEchoModelFor("deepseek-v4.1-flash", NEW_ID, { site: ai }), null)
-  assert.equal(servedEchoModelFor(OLD_ID, NEW_ID, { site: cn }), null)
-  assert.equal(servedEchoModelFor(NEW_ID, OLD_ID, { site: ai }), OLD_ID)
-  assert.equal(servedEchoModelFor(OLD_ID, "deepseek-v4.1-flash", { site: ai }), null)
+  assert.equal(servedEchoModelFor("deepseek-v4.1-flash", NEW_ID, { site: ai }), NEW_ID)
+  assert.equal(servedEchoModelFor(OLD_ID, NEW_ID, { site: cn }), NEW_ID)
+  // 请求是旧 id 时同样归一到公开 id；响应已经是公开 id 则不用改
+  assert.equal(servedEchoModelFor(NEW_ID, OLD_ID, { site: ai }), null)
+  assert.equal(servedEchoModelFor(NEW_ID, NEW_ID, { site: ai }), null)
+  assert.equal(servedEchoModelFor(OLD_ID, "deepseek-v4.1-flash", { site: ai }), "deepseek-v4.1-flash")
+  // 未映射且带 provider 前缀的 id：canonical/upstream 都剥掉前缀
+  assert.equal(canonicalModelIdOf(cn, "workbuddy/glm-5.3"), "glm-5.3")
+  assert.equal(canonicalModelIdOf(ai, "workbuddy-ai/deepseek-v4.1-flash"), "deepseek-v4.1-flash")
+  assert.equal(upstreamModelIdOf(ai, "workbuddy-ai/deepseek-v4.1-flash"), "deepseek-v4.1-flash")
+  assert.equal(upstreamModelIdOf(cn, "workbuddy/glm-5.3"), "glm-5.3")
+  assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "workbuddy-ai/deepseek-v4.1-flash", { site: ai }), null)
 
   const aiLabels = knownEchoLabelsOf(ai)
   assert.equal(aiLabels["deepseek-v4.1-flash (sg)"], NEW_ID)
@@ -304,8 +312,8 @@ test("回声规则与显示名标签：AI 认新公开 id / 上游 id / 旧显�
   assert.equal(rewritePayload(payload, NEW_ID, { site: ai }), true)
   assert.equal(payload.model, NEW_ID)
   const untouched = { model: "deepseek-v4.1-flash", choices: [{ message: { content: "ok" } }] }
-  assert.equal(rewritePayload(untouched, NEW_ID, { site: ai }), false)
-  assert.equal(untouched.model, "deepseek-v4.1-flash")
+  assert.equal(rewritePayload(untouched, NEW_ID, { site: ai }), true)
+  assert.equal(untouched.model, NEW_ID)
 })
 
 test("OFF_TAKEN / 窗口表 / withDefaultEffort 同步新 id", () => {

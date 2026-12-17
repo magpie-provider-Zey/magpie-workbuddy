@@ -4,7 +4,7 @@
 // 这里使用国服作为默认值，避免旧的通用模块出现 example 占位符；
 // 任何地区差异必须以传入的站点适配器为准，不能从这个单例读取。
 
-import { SITES, PLUGIN_ICON } from "./sites.mjs"
+import { SITES, PLUGIN_ICON, displayNameOf, modelTagOf, normalizeContext } from "./sites.mjs"
 
 export const PROVIDER = "workbuddy"
 export const PROVIDER_NAME = SITES.workbuddy.displayName
@@ -18,15 +18,18 @@ export const MODELS = SITES.workbuddy.models
 
 export function staticModels() {
   const out = {}
-  for (const [id, name, context, efforts] of MODELS) {
+  for (const [id, name, context, efforts, tag] of MODELS) {
     const image = !/^glm-5v/i.test(id)
+    const ctx = normalizeContext(context)
+    const modelTag = modelTagOf(ctx, tag)
     out[id] = {
       id,
-      name,
+      name: displayNameOf(id, name),
       api: { id, url: BASE, npm: SDK },
       status: "active",
       cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-      limit: { context, output: 64_000 },
+      ...(ctx !== undefined ? { limit: { context: ctx } } : {}),
+      ...(modelTag ? { tag: modelTag } : {}),
       modalities: { input: image ? ["text", "image"] : ["text"], output: ["text"] },
       capabilities: {
         temperature: true,

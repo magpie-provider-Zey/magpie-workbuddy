@@ -1,22 +1,21 @@
-// src/echo-model.mjs —— 成功响应的 model 回声规则与 reasoning 双写
+// src/echo-model.mjs —— 成功响应的 model 回声归一与 reasoning 双写
 //
-// 只重写「已知 / 等价」回声：
-//   · 上游原样回显请求的 model（或带 provider 前缀的同一 id）；
-//   · 站点公开模型映射里的 apiId / 旧 id 别名（如 workbuddy-ai 请求公开 id
-//     deepseek-v4.1-flash-1214-sg，上游回声仍是 deepseek-v4.1-flash-sg）；
-//   · 上游回显站点静态表或映射里的显示名（如 Deepseek-V4.1-Flash、
-//     DeepSeek V4.1 Flash 1214 (SG)）；
-//   · 以后实测确认的假标签放进 KNOWN_ECHO_LABELS。
-// 其他任何 model 值（例如 deepseek-v4.1-flash 或其他真实模型）一律透传，
-// 让 magpie 的 swapped 检测能看到真实换模型；绝不按前缀或大小写猜测。
+// 成功响应里的 model 统一改写为请求的公开模型 id：
+//   · 请求模型先经 canonicalModelIdOf 归一（公开 id / 上游 apiId / 旧别名 /
+//     剥掉 provider 前缀），写回响应时只写裸公开 id；
+//   · 非流式 JSON 的 payload.model、Anthropic message_start 的
+//     payload.message.model、流式每个 SSE 帧的 payload.model 都无条件写回；
+//   · 上游返回未登记的 raw id、日期快照 id、显示名或其他模型值时同样写回，
+//     不把上游 raw id 透传给宿主，usage 帧与 served 保持一致；
+//   · 请求没有可识别的 model 时（空串）不改写。
 //
-// SSE 使用 sse-stream.mjs 的事件级转换：未命中的帧逐字节原样输出，
-// 命中时把多行 data 合并后的 payload 重写；同时给 delta/message 双写
+// SSE 使用 sse-stream.mjs 的事件级转换：未改动的帧逐字节原样输出，
+// 改写时把多行 data 合并后的 payload 重写；同时给 delta/message 双写
 // reasoning_content 与 reasoning，避免只读其中一个字段的客户端看不到思考。
 
 import { transformSseStream } from "./sse-stream.mjs"
-import { streamErrorFrame } from "./errors.mjs"
-import { publicModelOf } from "./sites.mjs"
+import { KIND_HEADER, streamErrorFrame } from "./errors.mjs"
+import { canonicalModelIdOf } from "./sites.mjs"
 
 export const KNOWN_ECHO_LABELS = Object.freeze({})
 
@@ -48,49 +47,18 @@ export function knownEchoLabelsOf(site) {
   return out
 }
 
-function stripProviderOf(requested, site) {
-  const id = site?.id ? `${site.id}/` : ""
-  if (id && requested.startsWith(id)) return requested.slice(id.length)
-  return requested
-}
-
 /**
- * 返回应写回的最终 model 值；返回 null 表示不改（等价原值或未知值）。
+ * 返回应写回的最终 model 值（请求的裸公开 id）；返回 null 表示无需改动
+ * （值已经等于目标）或请求没有可识别的 model。上游任何其他 model 值都
+ * 统一收敛到请求的公开 id，不把 raw id 透传给宿主。
  */
-export function servedEchoModelFor(value, requestedModel, { site = null, labels = null } = {}) {
+export function servedEchoModelFor(value, requestedModel, { site = null } = {}) {
   if (typeof value !== "string" || typeof requestedModel !== "string") return null
+  const requested = canonicalModelIdOf(site, requestedModel.trim())
+  if (!requested) return null
   const served = value.trim()
-  const requested = requestedModel.trim()
-  if (!served || !requested) return null
-  const bare = stripProviderOf(requested, site)
-
-  // 等价回显：与请求完全一致 → 无需改；大小写差异 / 带 provider 前缀或请求自带前缀 → 收敛到 requested
-  if (served === requested) return null
-  if (served.toLowerCase() === bare.toLowerCase()) return requested
-  if (site?.id && served === `${site.id}/${bare}`) return requested
-
-  // 公开 id 与上游 apiId / 旧 id 别名是同一模型：等价回声收敛回 requested
-  const spec = publicModelOf(site, bare)
-  const canonical = spec ? spec.id : bare
-  const equivalents = new Set([bare.toLowerCase(), canonical.toLowerCase()])
-  if (spec) {
-    equivalents.add(spec.id.toLowerCase())
-    equivalents.add(spec.apiId.toLowerCase())
-  }
-  const servedBare = site?.id && served.startsWith(`${site.id}/`) ? served.slice(String(site.id).length + 1) : served
-  if (equivalents.has(servedBare.toLowerCase())) return requested
-
-  // 站点静态表 / 映射的显示名回声（大小写不敏感，但仍要求精确同名，不做模糊匹配）
-  const map = labels ?? knownEchoLabelsOf(site)
-  const hit = map[served.toLowerCase()]
-  if (hit && (hit === bare || hit === canonical)) return requested
-
-  // 显式登记的假标签（只认表内条目）
-  if (Object.prototype.hasOwnProperty.call(KNOWN_ECHO_LABELS, served)) {
-    const mapped = KNOWN_ECHO_LABELS[served]
-    if (mapped === "*" || mapped === bare || mapped === requested) return requested
-  }
-  return null
+  if (served === requested) return value === requested ? null : requested
+  return requested
 }
 
 /** 双写 reasoning_content ↔ reasoning（只补缺失或空串的一侧，已有内容不覆盖）。 */
@@ -170,10 +138,232 @@ function maybeInteresting(text) {
   return text.includes('"model"') || text.includes('"reasoning')
 }
 
+const SNIFF_MAX_CHARS = 1024
+// A first SSE event whose JSON payload is longer than SNIFF_MAX_CHARS may
+// still be arriving (the prefix cut it mid-object). While the prefix could
+// become a structured SSE event, keep peeking up to this hard cap instead of
+// dropping a >1KB frame as plain text and leaking its model.
+const SNIFF_OPEN_MAX_CHARS = 64 * 1024
+
+function readTimeoutError(first, ms) {
+  const error = new Error(first ? "等待上游流式首包超时" : "上游流式响应空闲超时")
+  error.name = "TimeoutError"
+  error.code = first ? "stream_first_chunk_timeout" : "stream_idle_timeout"
+  error.timeoutMs = ms
+  error.firstChunk = first
+  return error
+}
+
+async function readWithTimeout(reader, ms, first) {
+  const timeout = Number(ms)
+  if (!(timeout > 0)) return reader.read()
+  let timer
+  try {
+    const result = await Promise.race([
+      reader.read(),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), timeout)
+      }),
+    ])
+    if (result?.timedOut) throw readTimeoutError(first, timeout)
+    return result
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+// isStructuredSseData accepts only a data payload that is `[DONE]` or a
+// complete JSON object/array: plain text such as `data: note` must not be
+// treated as SSE just because it starts with "data:".
+function isStructuredSseData(text) {
+  const payload = String(text ?? "").trim()
+  if (!payload) return false
+  if (payload === "[DONE]") return true
+  if (!payload.startsWith("{") && !payload.startsWith("[")) return false
+  try {
+    const parsed = JSON.parse(payload)
+    return parsed !== null && typeof parsed === "object"
+  } catch {
+    return false
+  }
+}
+
+function bodyKindOf(text) {
+  const trimmed = String(text ?? "").replace(/^﻿/, "").trimStart()
+  if (!trimmed) return ""
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return "json"
+  // SSE only when there is a data: payload that is parseable JSON or
+  // data: [DONE]. A leading ":" comment or "data: note" plain text stays
+  // text, so no [DONE] is appended and the body is passed through as is.
+  let dataLines = []
+  const flushData = () => {
+    if (!dataLines.length) return false
+    const payload = dataLines.join("\n")
+    dataLines = []
+    return isStructuredSseData(payload)
+  }
+  for (const line of trimmed.split(/\r\n|\r|\n/)) {
+    if (line === "") {
+      if (flushData()) return "sse"
+      continue
+    }
+    if (/^data:/.test(line)) {
+      dataLines.push(line.slice(5).replace(/^ /, ""))
+      continue
+    }
+    if (/^(?:event|id|retry):/.test(line) || line.startsWith(":")) continue
+    // A non-SSE line cannot belong to a structured event.
+    dataLines = []
+  }
+  return flushData() ? "sse" : ""
+}
+
+// bodyMayBeOpenSse says a prefix cut before a complete event may still turn
+// into a structured SSE event: a `data:` payload has begun a JSON object or
+// array (or `[DONE]`) and has not closed yet. Plain text such as
+// `data: note` is never an open SSE payload.
+function bodyMayBeOpenSse(text) {
+  const trimmed = String(text ?? "").replace(/^﻿/, "").trimStart()
+  if (!trimmed || trimmed.startsWith("{") || trimmed.startsWith("[")) return false
+  let dataLines = []
+  let open = false
+  const examine = () => {
+    if (!dataLines.length) return false
+    const payload = dataLines.join("\n")
+    if (isStructuredSseData(payload)) {
+      open = false
+      return true
+    }
+    const head = payload.trimStart()
+    open = head.startsWith("{") || head.startsWith("[")
+    return false
+  }
+  for (const line of trimmed.split(/\r\n|\r|\n/)) {
+    if (line === "") {
+      examine()
+      dataLines = []
+      continue
+    }
+    if (/^data:/.test(line)) {
+      dataLines.push(line.slice(5).replace(/^ /, ""))
+      const head = dataLines.join("\n").trimStart()
+      if (head.startsWith("{") || head.startsWith("[")) open = true
+      continue
+    }
+    if (/^(?:event|id|retry):/.test(line) || line.startsWith(":")) continue
+    dataLines = []
+    open = false
+  }
+  if (dataLines.length) examine()
+  return open
+}
+
+function timeoutInfoOf(error) {
+  if (error?.name !== "TimeoutError") return null
+  return { first: Boolean(error.firstChunk), ms: Number(error.timeoutMs) || 0 }
+}
+
+function timeoutFrameResponse(site, timeout) {
+  const kind = timeout.first ? "stream_first_chunk_timeout" : "stream_idle_timeout"
+  return new Response(JSON.stringify(streamErrorFrame(site, kind, timeout.ms)), {
+    status: 504,
+    statusText: "Gateway Timeout",
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      [KIND_HEADER]: "timeout",
+      "X-Magpie-Sign-In": "kept",
+    },
+  })
+}
+
+function cancelBodyQuietly(stream) {
+  try {
+    stream?.cancel?.().catch(() => {})
+  } catch {}
+}
+
+// sniffBodyKind peeks a small prefix of a clone (never the original body) for
+// responses whose content-type is missing or text/plain: an upstream that
+// forgets the header must not leak its model. The peek uses the same
+// first-chunk / idle timeout contract as the SSE transform, so a stalled body
+// cannot bypass the timeouts and hang here forever.
+async function sniffBodyKind(res, { firstChunkTimeoutMs = 0, idleTimeoutMs = 0 } = {}) {
+  let reader
+  try {
+    reader = res.clone().body?.getReader()
+  } catch {
+    return { kind: "", timeout: null }
+  }
+  if (!reader) return { kind: "", timeout: null }
+  const decoder = new TextDecoder()
+  let text = ""
+  let timeout = null
+  try {
+    for (let i = 0; i < SNIFF_OPEN_MAX_CHARS; i += 1) {
+      const first = i === 0
+      const result = await readWithTimeout(reader, first ? firstChunkTimeoutMs : idleTimeoutMs, first)
+      if (result.done) break
+      text += typeof result.value === "string" ? result.value : decoder.decode(result.value, { stream: true })
+      const kind = bodyKindOf(text)
+      if (kind) return { kind, timeout: null }
+      const limit = bodyMayBeOpenSse(text) ? SNIFF_OPEN_MAX_CHARS : SNIFF_MAX_CHARS
+      if (text.length >= limit) break
+    }
+  } catch (error) {
+    timeout = timeoutInfoOf(error)
+  } finally {
+    // tee 的另一支（原响应体）还没读完时，取消克隆支的 promise 不会 settle；
+    // 不 await，避免嗅探超时或提前判型时被取消流程挂住。
+    try {
+      reader.cancel().catch(() => {})
+    } catch {}
+  }
+  return { kind: bodyKindOf(text), timeout }
+}
+
+// readTextWithTimeout reads a cloned body with the same timeout contract as
+// the stream transform; a stalled JSON body also ends in timeout instead of
+// waiting forever.
+async function readTextWithTimeout(res, { firstChunkTimeoutMs = 0, idleTimeoutMs = 0 } = {}) {
+  let reader
+  try {
+    reader = res.clone().body?.getReader()
+  } catch {
+    return { text: null, timeout: null }
+  }
+  if (!reader) return { text: null, timeout: null }
+  const decoder = new TextDecoder()
+  let text = ""
+  let timeout = null
+  let failed = false
+  try {
+    for (let i = 0; ; i += 1) {
+      const first = i === 0
+      const result = await readWithTimeout(reader, first ? firstChunkTimeoutMs : idleTimeoutMs, first)
+      if (result.done) {
+        text += decoder.decode()
+        break
+      }
+      text += typeof result.value === "string" ? result.value : decoder.decode(result.value, { stream: true })
+    }
+  } catch (error) {
+    timeout = timeoutInfoOf(error)
+    if (!timeout) failed = true
+  } finally {
+    // tee 的另一支（原响应体）还没读完时，取消克隆支的 promise 不会 settle；
+    // 不 await，避免嗅探超时或提前判型时被取消流程挂住。
+    try {
+      reader.cancel().catch(() => {})
+    } catch {}
+  }
+  return { text: failed ? null : text, timeout }
+}
+
 /**
  * 规范化一个成功的 200 响应：
- *   · SSE：事件级 model 回声 + reasoning 双写 + [DONE] 补齐/停读 + 首包/空闲超时；
- *   · JSON：只在命中回声/思考字段时改写，未改动返回原 Response；
+ *   · SSE：事件级 model 统一写回公开 id + reasoning 双写 + [DONE] 补齐/停读 + 首包/空闲超时；
+ *   · JSON：model 统一写回公开 id + reasoning 双写，未改动返回原 Response；
+ *   · content-type 缺失或 text/plain 时先嗅探 JSON / SSE 再按上面处理（嗅探同样受超时约束）；
  *   · 其它 content-type 原样返回。
  */
 export async function normalizeSuccessResponse(
@@ -181,9 +371,19 @@ export async function normalizeSuccessResponse(
   { requestedModel = "", site = null, native = false, firstChunkTimeoutMs = 0, idleTimeoutMs = 0 } = {},
 ) {
   if (!res || !res.body) return res
+  const target = typeof requestedModel === "string" ? canonicalModelIdOf(site, requestedModel.trim()) : ""
   const contentType = res.headers.get("content-type") ?? ""
-  const looksSse = /event-stream/i.test(contentType)
-  const looksJson = !looksSse && /json/i.test(contentType)
+  let looksSse = /event-stream/i.test(contentType)
+  let looksJson = !looksSse && /json/i.test(contentType)
+  if (!looksSse && !looksJson && (!contentType || /^text\//i.test(contentType) || /octet-stream/i.test(contentType))) {
+    const sniffed = await sniffBodyKind(res, { firstChunkTimeoutMs, idleTimeoutMs })
+    if (sniffed.timeout) {
+      cancelBodyQuietly(res.body)
+      return timeoutFrameResponse(site, sniffed.timeout)
+    }
+    if (sniffed.kind === "sse") looksSse = true
+    else if (sniffed.kind === "json") looksJson = true
+  }
 
   if (looksSse) {
     const headers = new Headers(res.headers)
@@ -191,7 +391,7 @@ export async function normalizeSuccessResponse(
     headers.delete("content-encoding")
     const opts = { site, labels: knownEchoLabelsOf(site) }
     const stream = transformSseStream(res.body, {
-      transformEvent: (event) => rewriteSseEvent(event, requestedModel, opts),
+      transformEvent: (event) => rewriteSseEvent(event, target, opts),
       padDone: !native,
       firstChunkTimeoutMs,
       idleTimeoutMs,
@@ -204,12 +404,13 @@ export async function normalizeSuccessResponse(
 
   if (!looksJson) return res
   // 响应 JSON 里没有任何可能相关的字段时直接返回原 Response，避免无谓解析大 JSON
-  let text
-  try {
-    text = await res.clone().text()
-  } catch {
-    return res
+  const read = await readTextWithTimeout(res, { firstChunkTimeoutMs, idleTimeoutMs })
+  if (read.timeout) {
+    cancelBodyQuietly(res.body)
+    return timeoutFrameResponse(site, read.timeout)
   }
+  if (read.text == null) return res
+  const text = read.text
   if (!maybeInteresting(text)) return res
   let payload
   try {
@@ -218,7 +419,7 @@ export async function normalizeSuccessResponse(
     return res
   }
   const opts = { site, labels: knownEchoLabelsOf(site) }
-  if (!rewritePayload(payload, requestedModel, opts)) return res
+  if (!rewritePayload(payload, target, opts)) return res
   const headers = new Headers(res.headers)
   headers.delete("content-length")
   headers.delete("content-encoding")

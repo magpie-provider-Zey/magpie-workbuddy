@@ -137,13 +137,13 @@ for (const [plugin, site, url] of [
     expect(sent.filter((s) => s.url === url)).toHaveLength(0)
   })
 
-  test(`${site}: off, a paid model's request goes as before, the list not read for its price`, async () => {
+  test(`${site}: off, a paid model's request goes as before; the list is read once for availability`, async () => {
     const sent = serve()
     const h = await plugin({ client: {}, magpie: magpieWith({}) })
     const opts = await h.auth.loader(async () => ({ type: "api", key: KEY }))
-    // the effort named: nothing to read the list for (withDefaultEffort)
     const res = await opts.fetch(url, { method: "POST", body: JSON.stringify({ model: "glm-5.3", reasoning_effort: "low", stream: true, messages: [{ role: "user", content: "hi" }] }) })
     expect(res.status).toBe(200)
-    expect(sent.map((s) => s.url)).toEqual([url])
+    expect(sent.filter((s) => s.url === url)).toHaveLength(1)
+    expect(sent.filter((s) => s.url.endsWith("/v3/config"))).toHaveLength(1)
   })
 }
