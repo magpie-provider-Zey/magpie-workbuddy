@@ -215,7 +215,12 @@ test("a desktop sign-in the app keeps encrypted says so, and that the browser si
 // TestWBCreditsRate): x0.03 is 0.03, X1.00 is 1; x0.00 is free and no
 // rate, and one it can't read (or an infinite one) is neither.
 test("each model's rate is its credits", async () => {
-  for (const plugin of [WorkBuddyAuthPlugin, WorkBuddyAIAuthPlugin]) {
+  // 2026-12-17 id cleanup: only workbuddy-ai maps -sg to its public id; the
+  // China build keeps the upstream id, and both keep rate/free metadata.
+  for (const [plugin, paidKey] of [
+    [WorkBuddyAuthPlugin, "deepseek-v4.1-flash-sg"],
+    [WorkBuddyAIAuthPlugin, "deepseek-v4.1-flash-1214-sg"],
+  ]) {
     const calls = serve({ "/v3/config": () => ok({
       agents: [{ name: "cli", models: ["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg", "gpt-5.5", "kimi-k3", "hy3", "odd", "inf"] }],
       models: [
@@ -234,13 +239,19 @@ test("each model's rate is its credits", async () => {
     expect(calls.map((c) => c.url.pathname)).toEqual(["/v3/config"])
     expect(Object.fromEntries(Object.entries(ms).map(([k, m]) => [k, [m.rate, m.free]]))).toEqual({
       "deepseek-v4.1-flash": [0, true],
-      "deepseek-v4.1-flash-sg": [0.03, false],
+      [paidKey]: [0.03, false],
       "gpt-5.5": [1, false],
       "kimi-k3": [1.5, false],
       hy3: [0, false],
       odd: [0, false],
       inf: [0, false],
     })
+    expect(ms[paidKey].api.id).toBe("deepseek-v4.1-flash-sg")
+    if (paidKey !== "deepseek-v4.1-flash-sg") {
+      expect(ms[paidKey].name).toBe("DeepSeek V4.1 Flash 1214 (SG)")
+      expect(ms[paidKey].apiId).toBe("deepseek-v4.1-flash-sg")
+      expect(ms["deepseek-v4.1-flash-sg"]).toBeUndefined()
+    }
   }
   const { creditsOf } = _internal
   expect(["x0.03", " X1.00 ", 1.5, "0"].map(creditsOf)).toEqual([0.03, 1, 1.5, 0])

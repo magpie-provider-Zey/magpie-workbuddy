@@ -58,7 +58,9 @@ test("a window counts in + cache_read + out", () => {
   expect(w.limit).toBe(1e8)
   expect(w.unit).toBe("tokens")
   expect(w.display).toBe("7.6M / 100M")
-  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg"])
+  // 2026-12-17: the paid id is public as deepseek-v4.1-flash-1214-sg; the
+  // legacy -sg id stays named as a request alias.
+  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"])
 })
 
 // reading in + out alone is 20x too small and never reaches a cap, so a
@@ -92,11 +94,15 @@ test("an unrefused window lapses 24h after its first request", () => {
 })
 
 // the paid id draws on the same window, so its rows are in this one
-test("-sg counts in the same window as the free id", () => {
-  const rows = [row("2026-10-20T19:53:48+08:00", { in: 50_000_000 }), row("2026-10-20T20:00:00+08:00", { in: 10_000, model: "deepseek-v4.1-flash-sg" })]
+test("the public id and legacy -sg count in the same window as the free id", () => {
+  const rows = [
+    row("2026-10-20T19:53:48+08:00", { in: 50_000_000 }),
+    row("2026-10-20T20:00:00+08:00", { in: 10_000, model: "deepseek-v4.1-flash-1214-sg" }),
+    row("2026-10-20T20:05:00+08:00", { in: 5_000, model: "deepseek-v4.1-flash-sg" }),
+  ]
   const w = _internal.freeWindowOf(rows, "me@example.com", at("2026-10-20T21:00:00+08:00"))
-  expect(w.amount).toBe(50_010_000)
-  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg"])
+  expect(w.amount).toBe(50_015_000)
+  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"])
 })
 
 test("other accounts, other models and the other build are left out", () => {

@@ -12,6 +12,7 @@
   - 社区回归测试 `tests/community/filtered.test.mjs` 有一条断言适配了新增的 `reasoning` 双写字段（从逐字节相等改为逐帧字段比对），其余 317 条保持原样；
   - 模型对外 id 未改；2026-12-17 指纹结论只写进注释与文档（`deepseek-v4.1-flash` 两区判 1214，`workbuddy-ai/deepseek-v4.1-flash-sg` 待查）。
 - 第四轮文档统一（2026-12-17）：README / NOTICE / CHANGELOG 按 bohr 风格重写；新增 `assets/icon.png`（与 `src/workbuddy-icon.mjs` 内嵌图标同源）、`.gitattributes`、`.github/workflows/test.yml`；`package.json` 仓库字段指向 `https://github.com/magpie-provider-Zey/magpie-workbuddy` 并加入 `assets`。本轮不改插件代码、测试语义、已安装插件目录与补丁集。
+- 第五轮本地改动（2026-12-17，模型 id 清理）：按 marvis / bohr 的显示名规则，把 `workbuddy-ai` 的 `deepseek-v4.1-flash-sg` 对外公开为 `deepseek-v4.1-flash-1214-sg`（显示名 `DeepSeek V4.1 Flash 1214 (SG)`），上游 `apiId` / `api.id` 仍为 `deepseek-v4.1-flash-sg`，旧 id 保留为请求别名；国服 `workbuddy` 不映射。改动 `src/sites.mjs`、`src/workbuddy/runtime.mjs`、`src/echo-model.mjs`、`scripts/doctor.mjs`、`tests/model-id-alias.test.mjs`（新增）、4 个社区测试文件与 README / CHANGELOG / NOTICE。来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
 - 基线快照与可重放补丁集保存在维护者本地补丁目录（不随仓库分发）；重装或升级后先运行 `reapply.ps1`。
 
 ## magpie-community/plugins

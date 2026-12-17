@@ -15,7 +15,7 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { gzipSync } from "node:zlib"
 
-import { SITES, agentOf } from "../sites.mjs"
+import { SITES, agentOf, canonicalModelIdOf, publicModelOf, upstreamModelIdOf } from "../sites.mjs"
 import { fetchCompensation, claimCompensation, compensationOf, describeCompensationFailure } from "./bonus.mjs"
 import { GrowthError, createGrowth } from "./growth.mjs"
 import { redactText } from "../redact.mjs"
@@ -55,13 +55,16 @@ const KEEP_RENEWED_MS = 60 * 1000 // how long a refresh's result answers for the
 
 // OFF_TAKEN are models that turn thinking off for reasoning_effort "none"
 // though the config says onlyReasoning (so WorkBuddy's own client offers no
-// off switch): deepseek-v4.1-flash, and the same model under its paid id.
+// off switch): deepseek-v4.1-flash, and the same model under its paid id
+// deepseek-v4.1-flash-sg (public id deepseek-v4.1-flash-1214-sg on
+// workbuddy-ai after the 2026-12-17 id cleanup; the upstream id and the old
+// id stay in the set as request aliases).
 // Measured 2026-10-31 on www.workbuddy.ai: "none" answered 200 with 0
 // reasoning tokens on both, where "low" thought 1221 and 1127; and on the
 // China build by the reporter of plugins#563 (0 reasoning tokens, a 30-item
 // prompt in 14s instead of 50s). Without the level magpie sends "low" for
 // a client's "none".
-const OFF_TAKEN = new Set(["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg"])
+const OFF_TAKEN = new Set(["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg", "deepseek-v4.1-flash-1214-sg"])
 
 // textOnly says whether site drops the images sent to model, whatever its
 // config says. On 2026-10-13, with a real WorkBuddy AI account (Yirasumi on
@@ -2227,7 +2230,9 @@ const compact = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/
 // Both ids are named in models: magpie matches a plugin window's models
 // against a model id exactly, folding only an @size suffix
 // (internal/provider/plugin_usage.go, idSetOf), so one id alone leaves the
-// other unrestricted.
+// other unrestricted. (The China build's ids did not change on 2026-12-17;
+// workbuddy-ai exposes the paid id as deepseek-v4.1-flash-1214-sg, and its
+// FREE_WINDOW_AI aliases carry both the new public id and the legacy id.)
 //
 // The window is read two ways, and a refusal wins:
 //
@@ -2287,11 +2292,14 @@ const CN_ESTIMATED_WINDOWS = [
   },
 ]
 // WorkBuddy AI's window keeps the name it shipped with: there the model is
-// served at x0.00, so "Free model tokens" is what it is.
+// served at x0.00, so "Free model tokens" is what it is. Its aliases carry
+// the paid id's public id (deepseek-v4.1-flash-1214-sg, 2026-12-17 id
+// cleanup) and the legacy id deepseek-v4.1-flash-sg, which still works as
+// a request alias, so magpie's exact match finds every selectable id.
 const FREE_WINDOW_AI = {
   provider: "workbuddy-ai",
   model: "deepseek-v4.1-flash",
-  aliases: ["deepseek-v4.1-flash-sg"],
+  aliases: ["deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"],
   cap: 1e8,
   name: "Free model tokens",
   short: "100M",
@@ -3145,36 +3153,49 @@ function variants(efforts) {
 // kimi-k3 with a two-colour PNG named both colours (plugins#572). Declared
 // text-only, as before, every model read as one that can't see.
 function configModels(site) {
-  return Object.fromEntries(site.models.map(([id, name, context, efforts]) => [id, {
-    name,
-    limit: { context, output: 0 },
-    tool_call: true,
-    attachment: !textOnly(site, id),
-    modalities: { input: textOnly(site, id) ? ["text"] : ["text", "image"], output: ["text"] },
-    // configModels feeds the pre-login list, while modelOf feeds the live
-    // catalogue. The host reads both paths, so both must carry explicit
-    // booleans (an omitted image is "unknown", not text-only).
-    capabilities: {
-      temperature: true,
-      reasoning: !!(efforts && efforts.length),
-      toolcall: true,
-      attachment: !textOnly(site, id),
-      input: { text: true, image: !textOnly(site, id), audio: false, video: false, pdf: false },
-      output: { text: true, image: false, audio: false, video: false, pdf: false },
-    },
-    // OpenCode (and magpie's host) read a config model's package and URL
-    // from provider: { npm, api }, not api
-    ...(nativeOf(site, id) ? { provider: { npm: NPM_MESSAGES, api: apiMessages(site) } } : {}),
-    ...(efforts ? { reasoning: true, variants: variants(efforts) } : {}),
-  }]))
+  return Object.fromEntries(site.models.map(([rawId, staticName, context, efforts]) => {
+    // 站点映射按 provider 区分：workbuddy-ai 的 -sg 对外是公开 id，上游 id
+    // 留在 apiId；国服 modelIds 为空，原样使用静态表 id 与名称。
+    const pub = publicModelOf(site, rawId)
+    const id = pub ? pub.id : rawId
+    const apiId = pub ? pub.apiId : rawId
+    const name = pub ? pub.name : staticName
+    return [id, {
+      name,
+      ...(pub ? { apiId } : {}),
+      limit: { context, output: 0 },
+      tool_call: true,
+      attachment: !textOnly(site, apiId),
+      modalities: { input: textOnly(site, apiId) ? ["text"] : ["text", "image"], output: ["text"] },
+      // configModels feeds the pre-login list, while modelOf feeds the live
+      // catalogue. The host reads both paths, so both must carry explicit
+      // booleans (an omitted image is "unknown", not text-only).
+      capabilities: {
+        temperature: true,
+        reasoning: !!(efforts && efforts.length),
+        toolcall: true,
+        attachment: !textOnly(site, apiId),
+        input: { text: true, image: !textOnly(site, apiId), audio: false, video: false, pdf: false },
+        output: { text: true, image: false, audio: false, video: false, pdf: false },
+      },
+      // OpenCode (and magpie's host) read a config model's package and URL
+      // from provider: { npm, api }, not api
+      ...(nativeOf(site, apiId) ? { provider: { npm: NPM_MESSAGES, api: apiMessages(site) } } : {}),
+      ...(efforts ? { reasoning: true, variants: variants(efforts) } : {}),
+    }]
+  }))
 }
 
 function modelOf(site, provider, m) {
+  // api.id is what the host sends upstream: the mapped upstream id for a public
+  // model id (workbuddy-ai's -sg), the model's own id otherwise.
+  const apiId = m.apiId ?? m.id
   return {
     id: m.id,
     providerID: provider.id,
     name: m.name,
-    api: { id: m.id, url: nativeOf(site, m.id) ? apiMessages(site) : api(site), npm: nativeOf(site, m.id) ? NPM_MESSAGES : NPM },
+    apiId,
+    api: { id: apiId, url: nativeOf(site, apiId) ? apiMessages(site) : api(site), npm: nativeOf(site, apiId) ? NPM_MESSAGES : NPM },
     status: "active",
     headers: {},
     options: {},
@@ -3342,7 +3363,7 @@ function withDefaultEffort(chat, list) {
   if (!chat || typeof chat !== "object" || namesEffort(chat)) return false
   const limit = chat.max_tokens ?? chat.max_completion_tokens
   if (typeof limit === "number" && limit > 0 && limit <= SMALL_BUDGET) return false
-  const m = list?.find((x) => x.id === chat.model)
+  const m = list?.find((x) => x.id === chat.model || (x.apiId && x.apiId === chat.model))
   if (!m?.effort) return false
   chat.reasoning_effort = m.effort
   return true
@@ -3476,18 +3497,24 @@ async function liveModels(site, a, { scoped = false } = {}) {
   }
   const promotions = pages.map((p) => p.modelPromotions).find(Array.isArray) ?? []
   const out = []
-  for (const id of ids) {
-    const d = details.get(id)
-    const m = { id, name: d?.name || id }
+  for (const upstreamId of ids) {
+    const d = details.get(upstreamId)
+    // 公开 id 与上游 id 按 provider 映射：workbuddy-ai 的 deepseek-v4.1-flash-sg
+    // 对外是 deepseek-v4.1-flash-1214-sg + 选定显示名，apiId 记上游真实 id；
+    // 国服无映射，id 与名称照旧。能力/上下文/倍率/effort 都从上游明细原样取。
+    const pub = publicModelOf(site, upstreamId)
+    const id = pub ? pub.id : upstreamId
+    const m = { id, name: pub ? pub.name : (d?.name || upstreamId) }
+    if (pub) m.apiId = pub.apiId
     if (d) {
       m.context = d.maxInputTokens
       m.output = d.maxOutputTokens
-      m.images = d.supportsImages === true && !textOnly(site, id)
+      m.images = d.supportsImages === true && !textOnly(site, upstreamId)
       Object.assign(m, priceOf(d, promotions))
-      const es = effortsOf(d, site, id)
+      const es = effortsOf(d, site, upstreamId)
       if (es.length) {
         const canOff = d.reasoning?.canDisableThinking
-        const off = (!d.onlyReasoning && (canOff == null || canOff)) || OFF_TAKEN.has(id)
+        const off = (!d.onlyReasoning && (canOff == null || canOff)) || OFF_TAKEN.has(upstreamId) || OFF_TAKEN.has(id)
         m.efforts = [...(off ? ["none"] : []), ...es]
         const def = defaultEffortOf(d, es)
         if (def) m.effort = def
@@ -3498,8 +3525,10 @@ async function liveModels(site, a, { scoped = false } = {}) {
   // An empty catalogue is a failure, not a provider with zero models:
   // callers then fall back to the last snapshot / static table.
   if (!out.length) throw new Error(`${site.name}'s catalogue listed no cli models`)
-  // tell apart models the config names alike: deepseek-v4.1-flash and
-  // deepseek-v4.1-flash-sg are both "Deepseek-V4.1-Flash"
+  // tell apart models the config names alike. workbuddy-ai's
+  // deepseek-v4.1-flash-sg already has its own public name
+  // ("DeepSeek V4.1 Flash 1214 (SG)"), so it no longer collides with
+  // deepseek-v4.1-flash; this stays for any other config-name clash.
   const first = new Map()
   for (const m of out) {
     const id = first.get(m.name)
@@ -4031,13 +4060,15 @@ function makePlugin(site) {
             // prepared leaves unread (bytes on Messages) is read for it.
             if (freeOnly()) {
               const model = (chat ?? chatOf(typeof body === "string" ? body : bodyString(body)))?.model
+              // 旧 id 别名与公开 id 命中同一模型；国服无映射，原样比较。
+              const wanted = canonicalModelIdOf(site, model)
               let list
               try {
                 list = await listed(a, false, false)
               } catch (e) {
                 return notFree(site, model, e?.message ?? String(e))
               }
-              if (!list.some((m) => m.id === model && m.free)) return notFree(site, model)
+              if (!list.some((m) => m.id === wanted && m.free)) return notFree(site, model)
             }
             // a chat that names no effort is asked at the model's default,
             // as WorkBuddy's client asks it (withDefaultEffort); with no
@@ -4124,7 +4155,12 @@ function makePlugin(site) {
             // a model known to turn tool results then the user's message away
             // gets the empty reply between them up front (see endsAfterTools)
             const model = chat?.model
-            const requestedModel = typeof model === "string" ? model : ""
+            // magpie 传给 loader 的 body.model 是 api.id（上游真实 id），直接调用的
+            // 客户端可能给公开 id 或旧 id 别名：三者都归一到模型表的公开 id，
+            // 成功响应的 model 回声按公开 id 写回，magpie 的 swapped 检测才不会误判。
+            const requestedModel = typeof model === "string" ? canonicalModelIdOf(site, model) : ""
+            // 同一模型的旧 id 别名与公开 id 共用行为集合（endsAfterTools 等）
+            const modelKey = requestedModel
             // a system prompt WorkBuddy refused before goes as the user's
             // words at once (see systemAsUser)
             const sysKey = native ? "" : systemKeyOf(chat)
@@ -4138,8 +4174,17 @@ function makePlugin(site) {
             // as shaped would make it of the body written; a resend with
             // the system prompt moved (below) is shaped again, and a body
             // that has the reply already is left as it is.
-            const shaped = (b) => (!native && endsAfterTools.has(model) ? replyAfterTools(b) ?? b : b)
-            if (!native && endsAfterTools.has(model) && replyAfterToolsOn(chat)) changed = true
+            const shaped = (b) => (!native && endsAfterTools.has(modelKey) ? replyAfterTools(b) ?? b : b)
+            if (!native && endsAfterTools.has(modelKey) && replyAfterToolsOn(chat)) changed = true
+            // 公开模型 id（或旧 id 别名）出站前换回上游真实 id；国服没有映射，原样。
+            // requestedModel 仍是客户端请求的值，成功响应回声按它重写。
+            if (chat && typeof chat === "object" && typeof chat.model === "string") {
+              const outbound = upstreamModelIdOf(site, chat.model)
+              if (outbound !== chat.model) {
+                chat = { ...chat, model: outbound }
+                changed = true
+              }
+            }
             if (changed) body = JSON.stringify(chat)
             chat = null
             let res = await send(body)
@@ -4188,9 +4233,9 @@ function makePlugin(site) {
                 res = await send(shaped(body))
                 if (res.status === 400) text = await res.text()
               }
-              const again = res.status === 400 && !endsAfterTools.has(model) && AFTER_TOOLS_REFUSED.test(text) ? replyAfterTools(body) : null
+              const again = res.status === 400 && !endsAfterTools.has(modelKey) && AFTER_TOOLS_REFUSED.test(text) ? replyAfterTools(body) : null
               if (again) {
-                endsAfterTools.add(model)
+                endsAfterTools.add(modelKey)
                 res = await send(again)
               } else if (res.status === 400) {
                 res = new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers })

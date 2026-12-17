@@ -2,9 +2,12 @@
 //
 // 只重写「已知 / 等价」回声：
 //   · 上游原样回显请求的 model（或带 provider 前缀的同一 id）；
-//   · 上游回显站点静态表里该 model 的显示名（如 Deepseek-V4.1-Flash）；
+//   · 站点公开模型映射里的 apiId / 旧 id 别名（如 workbuddy-ai 请求公开 id
+//     deepseek-v4.1-flash-1214-sg，上游回声仍是 deepseek-v4.1-flash-sg）；
+//   · 上游回显站点静态表或映射里的显示名（如 Deepseek-V4.1-Flash、
+//     DeepSeek V4.1 Flash 1214 (SG)）；
 //   · 以后实测确认的假标签放进 KNOWN_ECHO_LABELS。
-// 其他任何 model 值（例如换成 deepseek-v4.1-flash-sg 或其他真实模型）一律透传，
+// 其他任何 model 值（例如 deepseek-v4.1-flash 或其他真实模型）一律透传，
 // 让 magpie 的 swapped 检测能看到真实换模型；绝不按前缀或大小写猜测。
 //
 // SSE 使用 sse-stream.mjs 的事件级转换：未命中的帧逐字节原样输出，
@@ -13,6 +16,7 @@
 
 import { transformSseStream } from "./sse-stream.mjs"
 import { streamErrorFrame } from "./errors.mjs"
+import { publicModelOf } from "./sites.mjs"
 
 export const KNOWN_ECHO_LABELS = Object.freeze({})
 
@@ -31,6 +35,15 @@ export function knownEchoLabelsOf(site) {
     const name = String(entry?.[1] ?? "")
     if (!id || !name) continue
     out[name.trim().toLowerCase()] = id
+  }
+  // 公开模型映射里的显示名与旧实时目录回声优先于共享表（只对该 provider 生效）
+  for (const spec of Object.values(site?.modelIds ?? {})) {
+    if (!spec?.id) continue
+    if (spec.name) out[String(spec.name).trim().toLowerCase()] = spec.id
+    for (const alias of spec.echoNames ?? []) {
+      const key = String(alias ?? "").trim().toLowerCase()
+      if (key) out[key] = spec.id
+    }
   }
   return out
 }
@@ -56,10 +69,21 @@ export function servedEchoModelFor(value, requestedModel, { site = null, labels 
   if (served.toLowerCase() === bare.toLowerCase()) return requested
   if (site?.id && served === `${site.id}/${bare}`) return requested
 
-  // 站点静态表的显示名回声（大小写不敏感，但仍要求精确同名，不做模糊匹配）
+  // 公开 id 与上游 apiId / 旧 id 别名是同一模型：等价回声收敛回 requested
+  const spec = publicModelOf(site, bare)
+  const canonical = spec ? spec.id : bare
+  const equivalents = new Set([bare.toLowerCase(), canonical.toLowerCase()])
+  if (spec) {
+    equivalents.add(spec.id.toLowerCase())
+    equivalents.add(spec.apiId.toLowerCase())
+  }
+  const servedBare = site?.id && served.startsWith(`${site.id}/`) ? served.slice(String(site.id).length + 1) : served
+  if (equivalents.has(servedBare.toLowerCase())) return requested
+
+  // 站点静态表 / 映射的显示名回声（大小写不敏感，但仍要求精确同名，不做模糊匹配）
   const map = labels ?? knownEchoLabelsOf(site)
   const hit = map[served.toLowerCase()]
-  if (hit && hit === bare) return requested
+  if (hit && (hit === bare || hit === canonical)) return requested
 
   // 显式登记的假标签（只认表内条目）
   if (Object.prototype.hasOwnProperty.call(KNOWN_ECHO_LABELS, served)) {

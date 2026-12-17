@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 0.1.8-local.20261217-id — 2026-12-17 模型 id 清理（第四轮）
+
+**公开模型 id 清理（UI 显示名对齐 marvis / bohr）与回显归一**
+
+- **公开模型 id**：`workbuddy-ai` 的 `deepseek-v4.1-flash-sg` 对外公开成 `deepseek-v4.1-flash-1214-sg`，显示名 `DeepSeek V4.1 Flash 1214 (SG)`（显示名包含 id 的字母数字串，与 `deepseek-v4.1-flash` 不再重名）；上游请求仍发 `deepseek-v4.1-flash-sg`（`apiId` / `api.id`），旧 id 仍作请求别名、不列在模型表里。国服 `workbuddy` 与两区 `deepseek-v4.1-flash` 保持原样。
+- **同步位置**：`src/sites.mjs` 按 provider 的 `modelIds` 映射与 `publicModelOf` / `canonicalModelIdOf` / `upstreamModelIdOf` 助手；`src/workbuddy/runtime.mjs` 的 `liveModels` / `configModels` / `modelOf`（保留 `apiId`）、loader 出站模型改写（公开 id / 旧别名 / magpie 传入的 `api.id` → 上游 id）与回声（写回公开 id）、`OFF_TAKEN`、`FREE_WINDOW_AI` 限量表（aliases 含新公开 id 与旧 id）、`free_only` 与默认 effort 匹配；`src/echo-model.mjs` 等价回声与显示名标签（映射显示名与旧显示名按 provider 覆盖共享表）；`scripts/doctor.mjs` 新增映射与限量表自检（58 → 63 项）。
+- **元数据**：上下文 1,000,000、输出 128,000、倍率 x0.03、非免费、图片 / 工具能力、effort `none, low, high, max`（默认 high）全部保留。
+- **测试**：Node 240 → 249（新增 `tests/model-id-alias.test.mjs` 9 条）；社区兼容回归 318 条全部通过（`deepseek-flash` / `efforts` / `freewindow` / `usage` 共 6 条按新公开 id 更新断言并加 `apiId` / 显示名校验，其余 312 条原样）。
+- **文档**：README 增模型 id 对照表、回显说明与已知限制；NOTICE 增第四轮来源与改动；CHANGELOG 新增本节；仓库版本保持 `0.1.8` 语义化版本号。
+- **未验证**：未重启网关、未 `magpie plugin off/on`、未发真实上游请求；桌面 UI 显示名目检待验收；上游 `deepseek-v4.1-flash-sg` 版本指纹仍待查。
+
 ## 0.1.8-local.20261217-r4 — 2026-12-17 文档统一（bohr 风格）
 
 改了什么：

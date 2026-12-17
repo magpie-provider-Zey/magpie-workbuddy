@@ -45,10 +45,27 @@ const AI_MODELS = [
   ["minimax-m3", "MiniMax-M3", 512000],
 ]
 
+// 2026-12-17 模型 id 清理（对齐 marvis / bohr 的显示名规则）：workbuddy-ai 的
+// deepseek-v4.1-flash-sg 在 /v3/config 运行时与 deepseek-v4.1-flash 同名
+// （Deepseek-V4.1-Flash），magpie 会把原始 id 小字露出。对外公开成
+// deepseek-v4.1-flash-1214-sg、显示名 "DeepSeek V4.1 Flash 1214 (SG)"；
+// 上游请求仍发 deepseek-v4.1-flash-sg（apiId），旧 id 继续作请求别名但不列在
+// 模型表里。国服不映射；两区的 deepseek-v4.1-flash 保持原样。
+//
 // 2026-12-17 指纹（3489 模型实验室）：workbuddy-ai/deepseek-v4.1-flash 判为 1214；
-// workbuddy-ai/deepseek-v4.1-flash-sg 当轮不在指纹名单，版本待查（OFF_TAKEN 仍把它与
-// deepseek-v4.1-flash 一起当作可关闭思考的同一家族）。两者都可能出现在账号的
-// /v3/config 实时目录里，所以静态表不强行重复列出；模型 id 不改，显示名归 settings 管。
+// 原 workbuddy-ai/deepseek-v4.1-flash-sg 当轮不在指纹名单，版本待查（OFF_TAKEN
+// 仍把它与新公开 id 一起当作可关闭思考的同一家族）。两者都可能出现在账号的
+// /v3/config 实时目录里，所以静态表不强行重复列出。
+const CN_MODEL_IDS = Object.freeze({})
+const AI_MODEL_IDS = Object.freeze({
+  "deepseek-v4.1-flash-sg": Object.freeze({
+    id: "deepseek-v4.1-flash-1214-sg",
+    apiId: "deepseek-v4.1-flash-sg",
+    name: "DeepSeek V4.1 Flash 1214 (SG)",
+    // /v3/config 与旧实时目录出现过的显示名回声（大小写不敏感）
+    echoNames: Object.freeze(["Deepseek-V4.1-Flash (sg)", "Deepseek-V4.1-Flash SG"]),
+  }),
+})
 
 // Both providers are the same WorkBuddy product, so they share the official
 // app icon (the rounded-square mark from WorkBuddy's own Windows installer)
@@ -76,6 +93,8 @@ export const SITES = Object.freeze({
     runtime: "local-agent",
     keys: "https://www.workbuddy.cn/profile/keys",
     models: CN_MODELS,
+    // 国服没有公开 id 映射；实时目录 id 原样透传。
+    modelIds: CN_MODEL_IDS,
     messages: true,
     checkin: true,
     // WorkBuddy's console catalogue: ids that /v3/config's cli agent does
@@ -100,6 +119,7 @@ export const SITES = Object.freeze({
     runtime: "local-agent",
     keys: "https://www.workbuddy.ai/profile/keys",
     models: AI_MODELS,
+    modelIds: AI_MODEL_IDS,
     noImages: /^glm-/,
     messages: false,
     checkin: false,
@@ -124,4 +144,31 @@ export const SITES = Object.freeze({
 // generic helper).
 export function agentOf(site = SITES.workbuddy) {
   return `WorkBuddy/${site.app} ${site.appName}/${site.app} CLI/${site.cli}`
+}
+
+// publicModelOf 返回 site 上 rawId 对应的公开模型映射：接受公开 id、上游真实 id
+// （也是旧 id 别名）与带 provider 前缀的写法。该 provider 没有映射（国服）时
+// 返回 null，调用方原样透传。
+export function publicModelOf(site, rawId) {
+  const map = site?.modelIds
+  if (!map || typeof rawId !== "string" || !rawId) return null
+  const prefix = site?.id ? `${site.id}/` : ""
+  const bare = prefix && rawId.startsWith(prefix) ? rawId.slice(prefix.length) : rawId
+  if (map[bare]) return map[bare]
+  for (const spec of Object.values(map)) {
+    if (spec?.id === bare || spec?.apiId === bare) return spec
+  }
+  return null
+}
+
+// canonicalModelIdOf：公开 id 或旧 id → 模型表里的公开 id；无映射原样返回。
+export function canonicalModelIdOf(site, rawId) {
+  const spec = publicModelOf(site, rawId)
+  return spec ? spec.id : rawId
+}
+
+// upstreamModelIdOf：公开 id 或旧 id → 上游 API 收的真实 id；无映射原样返回。
+export function upstreamModelIdOf(site, rawId) {
+  const spec = publicModelOf(site, rawId)
+  return spec ? spec.apiId : rawId
 }

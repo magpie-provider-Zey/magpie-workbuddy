@@ -128,6 +128,29 @@ export async function runDoctor({
           "不应自动代解验证码或邀请",
         )
       }
+      const sites = loaded._internal?.SITES ?? {}
+      const aiMap = sites["workbuddy-ai"]?.modelIds?.["deepseek-v4.1-flash-sg"]
+      add(
+        aiMap?.id === "deepseek-v4.1-flash-1214-sg" &&
+          aiMap?.apiId === "deepseek-v4.1-flash-sg" &&
+          aiMap?.name === "DeepSeek V4.1 Flash 1214 (SG)",
+        "workbuddy-ai 公开模型 id 映射正确",
+        "deepseek-v4.1-flash-sg → deepseek-v4.1-flash-1214-sg",
+      )
+      add(Object.keys(sites.workbuddy?.modelIds ?? {}).length === 0, "国服不映射模型 id", "workbuddy.modelIds 应为空")
+      try {
+        const runtime = await import(pathToFileURL(join(root, "src", "workbuddy", "runtime.mjs")).href)
+        const internal = runtime._internal ?? {}
+        add(internal.OFF_TAKEN?.has("deepseek-v4.1-flash-1214-sg") === true, "OFF_TAKEN 含新公开 id", "缺 deepseek-v4.1-flash-1214-sg")
+        add(internal.OFF_TAKEN?.has("deepseek-v4.1-flash-sg") === true, "OFF_TAKEN 保留旧 id 别名", "缺 deepseek-v4.1-flash-sg")
+        add(
+          internal.FREE_WINDOW_AI?.aliases?.includes("deepseek-v4.1-flash-1214-sg") === true,
+          "AI 限量表含新公开 id",
+          "FREE_WINDOW_AI 缺 deepseek-v4.1-flash-1214-sg",
+        )
+      } catch (error) {
+        add(false, "runtime 模块可加载（模型映射检查）", String(error?.message ?? error))
+      }
     } catch (error) {
       add(false, "入口可 import", String(error?.message ?? error))
     }
@@ -173,7 +196,11 @@ export async function runDoctor({
   const readmePath = join(root, "README.md")
   if (existsSync(readmePath)) {
     const readme = readFileSync(readmePath, "utf8")
-    add(readme.includes("1214") && readme.includes("deepseek-v4.1-flash-sg"), "README 记录 12-17 指纹与待查项", "缺指纹说明")
+    add(
+      readme.includes("1214") && readme.includes("deepseek-v4.1-flash-sg") && readme.includes("deepseek-v4.1-flash-1214-sg"),
+      "README 记录 12-17 指纹与公开模型 id",
+      "缺指纹/公开 id 说明",
+    )
   }
 
   const storeFile = storeFilesOf(home, env).find((file) => existsSync(file))

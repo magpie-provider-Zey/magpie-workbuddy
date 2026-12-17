@@ -30,7 +30,7 @@
 | `workbuddy-ai` | 国际版 WorkBuddy AI | `https://www.workbuddy.ai/v2` | Chat Completions | ❌ | ❌ | ❌ |
 
 - 一个包，两个具名导出：`WorkBuddyAuthPlugin` 与 `WorkBuddyAIAuthPlugin`（`index.mjs`）。magpie 把每个导出当成独立插件实例，两组 `auth`、两组账号、两份模型目录与额度，不会串号；两个 provider 共用 WorkBuddy 官方应用图标。
-- 共享核心在 `src/workbuddy/runtime.mjs`；差异只在 `src/sites.mjs` 的站点适配表：provider id、端点、客户端指纹、登录平台、静态模型、Messages / 签到 / 补偿开关与图标。共享模块只接收 `site` 参数，不按 host 写分支。
+- 共享核心在 `src/workbuddy/runtime.mjs`；差异只在 `src/sites.mjs` 的站点适配表：provider id、端点、客户端指纹、登录平台、静态模型、按 provider 的公开模型 id 映射（`modelIds`）、Messages / 签到 / 补偿开关与图标。共享模块只接收 `site` 参数，不按 host 写分支。
 - 出站请求统一带 WorkBuddy 官方客户端指纹（`User-Agent: WorkBuddy/<app> ... CLI/<cli>`、`x-ide-version`、`x-agent-runtime` 等）；不使用 `magpie/<version>`、`node` 或默认 UA。
 - 国服 `claude-*` 模型走 Anthropic Messages 路由（`<endpoint>/v1`），其余模型走 Chat Completions（`<endpoint>/v2`）；国际版没有 Messages 路由，所有模型走 Chat。
 - 企业 / 团队账号登录时保留企业 id，之后每个模型、额度与对话请求都带 `X-Enterprise-Id` / `X-Tenant-Id`；个人号不会被误当成企业号。
@@ -38,7 +38,7 @@
 
 ### 回显与 SSE
 
-- 成功响应的 `model` 只重写**已知 / 等价回声**（请求 id、大小写差异、provider 前缀、站点显示名、共享显示名、登记假标签）；未知值与真实换模型原样透传，让 magpie 能识别 swapped。
+- 成功响应的 `model` 只重写**已知 / 等价回声**（请求 id、大小写差异、provider 前缀、站点显示名、共享显示名、登记假标签），以及公开模型 id 与上游 `apiId` / 旧 id 别名之间的等价回声（如 `deepseek-v4.1-flash-1214-sg` ↔ `deepseek-v4.1-flash-sg`），收敛回请求的公开 id；未知值与真实换模型原样透传，让 magpie 能识别 swapped。
 - `reasoning_content` ↔ `reasoning` 在 JSON message、SSE delta/message、`foldOpenAI` 与 `singleShotToSSE` 中双写。
 - SSE 按事件转换：跨 chunk 拼行，保留 LF/CRLF、空行、注释与未命中的多行 `data:`；多行 `data:` 按规范拼接，改写时输出单行；缺少 `data: [DONE]` 时补齐；收到 `[DONE]` 停读并取消上游；Anthropic Messages（native）流不补 `[DONE]`。
 - 首包超时默认 60 秒，流式空闲超时默认 120 秒（`WORKBUDDY_FIRST_PACKET_TIMEOUT_MS` / `WORKBUDDY_STREAM_IDLE_TIMEOUT_MS`）；超时返回 504 或流内错误帧并附中文 hint；客户端中止返回 499。
@@ -114,7 +114,7 @@
 | `hy4flash` | 960,000 |
 | `hy4flash-free` | 960,000 |
 | `deepseek-v4.1-flash` | 1,000,000 |
-| `deepseek-v4.1-flash-sg` | 1,000,000 |
+| `deepseek-v4.1-flash-1214-sg` | 1,000,000 |
 | `gpt-6.3-astra` | 1,000,000 |
 | `gpt-6.2-astra` | 1,000,000 |
 | `gpt-6-astra` | 1,000,000 |
@@ -147,11 +147,21 @@
 - 国服 `workbuddy`（15）：`auto`、`hy4-preview-f`、`hy3`、`hy3-x`、`deepseek-v4.1-flash`、`glm-5.3`、`glm-5.3-flash`、`glm-5.2`、`glm-5.1`、`glm-5v-turbo`、`minimax-m3`、`kimi-k3-1`、`kimi-k2.7`、`kimi-k2.6`、`deepseek-v4-pro`。
 - 国际服 `workbuddy-ai`（16）：`default-model`、`fast-model`、`balanced-model`、`primary-model`、`deep-model`、`gpt-5.5`、`gpt-5.4`、`gpt-5.3-codex`、`gemini-3.1-pro`、`gemini-3.5-flash`、`glm-5.3`、`glm-5.2`、`hy3`、`kimi-k3`、`kimi-k2.6`、`minimax-m3`。
 
+### 模型 id 对照（2026-12-17 清理）
+
+| Provider | 公开模型 id | 显示名 | 上游 id（`apiId` / `api.id`） | 旧 id（请求别名，不列出） |
+|---|---|---|---|---|
+| `workbuddy-ai` | `deepseek-v4.1-flash-1214-sg` | DeepSeek V4.1 Flash 1214 (SG) | `deepseek-v4.1-flash-sg` | `deepseek-v4.1-flash-sg` |
+
+- 显示名的字母数字串（忽略大小写与标点）与模型 id 一致，同供应商内无重名，与 `deepseek-v4.1-flash` 不再同名。国服 `workbuddy` 不映射；两区的 `deepseek-v4.1-flash` 保持原样。
+- 上游请求仍发 `deepseek-v4.1-flash-sg`：实时目录、`provider.models` 与静态 `configModels` 对外列出公开 id 并保留 `apiId` / `api.id`；loader 出站时把公开 id、旧别名与 magpie 传入的 `api.id` 统一换回上游 id，成功响应回声写回公开 id。
+- 上下文 1,000,000、输出 128,000、倍率 x0.03、非免费、图片 / 工具能力、effort `none, low, high, max`（默认 high）全部保留；`OFF_TAKEN`、`FREE_WINDOW_AI` 限量表（aliases 含公开 id 与旧 id）、`free_only` 与默认 effort 匹配同步新 id。
+
 ### 2026-12-17 指纹核对
 
-- `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash` 在 2026-12-17 的模型实验室指纹（3489，3 样本）中判为 **DeepSeek V4.1 Flash 1214**；插件内模型 id 仍保持 `deepseek-v4.1-flash`，显示名由 settings 管。
-- `workbuddy-ai/deepseek-v4.1-flash-sg`（实时目录里的付费 / 同家族 id）当轮不在指纹名单，版本**待查**；`OFF_TAKEN` 仍把它与 `deepseek-v4.1-flash` 一起当作可关闭思考的同一家族。
-- 响应体里的 `model` 只按等价 / 已知回声规则处理，不把回声当版本证据；指纹结论只写进文档与注释，不改任何对外模型 id。
+- `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash` 在 2026-12-17 的模型实验室指纹（3489，3 样本）中判为 **DeepSeek V4.1 Flash 1214**；两区的 `deepseek-v4.1-flash` 模型 id 保持不变。
+- `workbuddy-ai/deepseek-v4.1-flash-sg`（实时目录里的付费 / 同家族 id 的旧写法）现公开为 `workbuddy-ai/deepseek-v4.1-flash-1214-sg`，上游 id 仍是 `deepseek-v4.1-flash-sg`；该上游 id 当轮不在指纹名单，版本**待查**；`OFF_TAKEN` 仍把它与 `deepseek-v4.1-flash` 一起当作可关闭思考的同一家族。
+- 响应体里的 `model` 只按等价 / 已知回声规则处理（公开 id、上游 `apiId`、旧 id 别名与已登记显示名互相收敛），不把回声当版本证据。
 
 ## 登录与续期
 
@@ -203,26 +213,26 @@ magpie plugin login workbuddy-ai
 安装后打开 **设置 → 供应商**，会看到两张独立的卡：**腾讯 WorkBuddy** 与 **国际版 WorkBuddy AI**。不要同时安装 `@magpie-community/opencode-workbuddy-auth`，两个包声明相同的 provider id，会争用模型列表与登录态。
 
 ```bash
-npm test                            # Node 单元 / 契约测试：240 条
+npm test                            # Node 单元 / 契约测试：249 条
 npm run test:community              # 社区兼容回归：318 条（bun:test）
 node scripts/check.mjs              # 脚手架合规检查：46 项
 node scripts/check-error-codes.mjs .   # 错误出口词表检查
 node scripts/check-ua.mjs .         # 出站 UA 指纹检查
-npm run doctor                      # 只读体检：58 项（不发网络、不打印凭据）
+npm run doctor                      # 只读体检：63 项（不发网络、不打印凭据）
 npm run probe                       # 只读探活计划；加 --run 才发 GET /v1/models（经 3426 shim，拒绝 3425）
-npm run test:all                    # 依次运行 Node 240 + 社区 318
+npm run test:all                    # 依次运行 Node 249 + 社区 318
 ```
 
 - `test:community` 在临时 HOME 中运行，不读取本机真实登录态；需要 Bun（magpie 自带的 Bun 在 `~/.cache/magpie/bun/<version>/`，也可用 `BUN=<path>` 指定）。
-- `scripts/test-node.mjs` 单独跑 Node 240 条（`tests/*.test.mjs`，排除 `tests/community/`）；社区 318 条来自 `magpie-community/plugins · packages/workbuddy` 0.2.20，合计 558 条通过。
+- `scripts/test-node.mjs` 单独跑 Node 249 条（`tests/*.test.mjs`，排除 `tests/community/`，含 `model-id-alias.test.mjs` 9 条）；社区 318 条来自 `magpie-community/plugins · packages/workbuddy` 0.2.20，合计 567 条通过。
 - `npm run check:ua` 与 `npm run check:errors` 为对应检查的别名。
-- CI 在 `.github/workflows/test.yml`：语法检查、`node scripts/check.mjs`、`npm test`（240），以及用 Bun 跑 `npm run test:community`（318）。
+- CI 在 `.github/workflows/test.yml`：语法检查、`node scripts/check.mjs`、`npm test`（249），以及用 Bun 跑 `npm run test:community`（318）。
 
 ## 目录结构
 
 ```text
 index.mjs                    双区入口：WorkBuddyAuthPlugin / WorkBuddyAIAuthPlugin
-src/sites.mjs                站点适配表：端点、客户端指纹、静态模型、Messages / 签到 / 补偿开关、指纹注释
+src/sites.mjs                站点适配表：端点、客户端指纹、静态模型、按 provider 的公开模型 id 映射、Messages / 签到 / 补偿开关、指纹注释
 src/workbuddy/runtime.mjs    共享协议核心：登录 / 续期、目录、Chat/Messages 转发、额度、签到、错误与冷却接线
 src/workbuddy/growth.mjs     成长中心一轮执行（默认关闭，显式开启才跑）
 src/workbuddy/events.mjs     成长中心事件形状与任务判据
@@ -242,18 +252,18 @@ src/account-name.mjs / src/request-rewrite.mjs / src/tool-schema.mjs  账号名�
 src/refresh-lock.mjs / src/usage-cache.mjs / src/store.mjs  刷新单飞、额度缓存、可删缓存
 src/oauth-pkce.mjs / src/browser-login.mjs / src/desktop-import.mjs / src/local-browser.mjs  通用登录辅助
 src/invite.mjs / src/rotation-captcha.mjs / src/vision-clock.mjs / src/tempmail-client.mjs  模板遗留通用模块（未接入双区登录或签到）
-scripts/doctor.mjs           只读体检（58 项；不发网络、不打印凭据）
+scripts/doctor.mjs           只读体检（63 项；不发网络、不打印凭据）
 scripts/probe-live.mjs       只读探活（默认打印计划；--run 只发 GET /v1/models，经 3426，拒绝直连 3425）
 docs/ARCHITECTURE.md         共享核心与双区适配器边界
 docs/COMMUNITY-MATRIX.md     与 magpie-community/plugins 的功能对照（兼容 / 超越 / 未接入）
 docs/SOURCES.md              协议来源与版本
-tests/                       Node 单元 / 契约测试（240 条）
+tests/                       Node 单元 / 契约测试（249 条）
 tests/community/             社区 WorkBuddy 0.2.20 兼容回归（318 条，bun:test）
 assets/icon.png              WorkBuddy 官方应用图标（README 展示）
 .github/workflows/test.yml   CI：语法检查、check.mjs、Node 测试、社区回归（Bun）
 ```
 
-- 协议核心来自 [`magpie-community/plugins · packages/workbuddy`](https://github.com/magpie-community/plugins/tree/main/packages/workbuddy)（MIT）0.2.20；318 条回归测试作为兼容基线保留（2026-12-17 本地打磨只把 `tests/community/filtered.test.mjs` 一条「成功流逐字节相等」断言适配为逐帧字段比对并显式断言 `reasoning` 双写，其余 317 条原样）。
+- 协议核心来自 [`magpie-community/plugins · packages/workbuddy`](https://github.com/magpie-community/plugins/tree/main/packages/workbuddy)（MIT）0.2.20；318 条回归测试作为兼容基线保留（2026-12-17 本地打磨把 `tests/community/filtered.test.mjs` 一条「成功流逐字节相等」断言适配为逐帧字段比对并显式断言 `reasoning` 双写；第四轮按公开模型 id 更新 `deepseek-flash` / `efforts` / `freewindow` / `usage` 四个文件共 6 条断言，其余 312 条原样）。
 - Jet Hub 的 WorkBuddy 实现用于补充 scoped 双目录、限时补偿与认证超时等结论；客户端请求头仍采用社区 WorkBuddy 的指纹。完整功能对照、超越项与未接入项见 [docs/COMMUNITY-MATRIX.md](./docs/COMMUNITY-MATRIX.md)；共享与独立边界见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)；协议来源与版本见 [docs/SOURCES.md](./docs/SOURCES.md)。
 
 ## 已知限制
@@ -261,8 +271,9 @@ assets/icon.png              WorkBuddy 官方应用图标（README 展示）
 - 没有在本环境用真实 WorkBuddy 账号做在线端到端测试；离线契约、社区回归与打包已验证。上游接口变更时以实际返回为准。
 - 国际服 `workbuddy-ai` 没有 Claude Messages 路由，也没有签到、成长中心与限时补偿；这不是插件遗漏。
 - API Key 的额度不可查询；桌面登录 5.6+ 的加密登录态不可导入。
-- 实时目录 21 / 31 条为 2026-12-17 登录态观测，随账号与上游上下架变化；静态兜底表 15 / 16 条只在未登录或接口失败时生效。`docs/COMMUNITY-MATRIX.md` 中的 Node 测试条数写于早期轮次（173 条），当前为 240 条。
-- 2026-12-17 指纹只覆盖 `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash`（判 1214）；`workbuddy-ai/deepseek-v4.1-flash-sg` 当轮不在指纹名单，仍**待查**，未做版本确认。
+- 实时目录 21 / 31 条为 2026-12-17 登录态观测，随账号与上游上下架变化；静态兜底表 15 / 16 条只在未登录或接口失败时生效。`docs/COMMUNITY-MATRIX.md` 中的 Node 测试条数写于早期轮次（173 条），当前为 249 条。
+- 2026-12-17 指纹只覆盖 `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash`（判 1214）；`workbuddy-ai/deepseek-v4.1-flash-1214-sg`（上游 id `deepseek-v4.1-flash-sg`）当轮不在指纹名单，仍**待查**，未做版本确认。
+- 第四轮公开模型 id 与回显归一用离线夹具验证；未重启网关、未 `magpie plugin off/on`、未发真实上游请求，桌面 UI 显示名目检待验收。
 - 新增的 429 冷却、403 三类、首包 / 空闲超时、请求节流与目录 last-good 都用离线夹具验证；真实上游的长流超时、HTTP 日期形式的 `Retry-After`、目录抖动恢复与 1 天真实冷却尚未在真机触发。
 - 成长中心默认关闭；开启后的抽奖、补签卡、兑换与礼包按上游北京自然日幂等规则执行，真实账号收益未在本轮复测。
 - 限时补偿是一次性活动，活动结束后接口返回未开始 / 已结束，插件不会重试轰炸；国服签到与补偿受上游活动规则约束，插件只如实报告，不绕过风控。

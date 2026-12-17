@@ -35,7 +35,13 @@ test("the China build's deepseek-v4.1-flash takes the config's million, as its o
 test("WorkBuddy AI's deepseek-v4.1-flash keeps the config's million", async () => {
   const m = await listed("workbuddy-ai")
   expect(m["deepseek-v4.1-flash"].context).toBe(1000000)
-  expect(m["deepseek-v4.1-flash-sg"].context).toBe(1000000)
+  // 2026-12-17 id cleanup: workbuddy-ai lists the paid -sg under its public id
+  // deepseek-v4.1-flash-1214-sg, keeps the upstream id in apiId, and no longer
+  // lists the legacy id (it stays a request alias).
+  expect(m["deepseek-v4.1-flash-1214-sg"].context).toBe(1000000)
+  expect(m["deepseek-v4.1-flash-1214-sg"].apiId).toBe("deepseek-v4.1-flash-sg")
+  expect(m["deepseek-v4.1-flash-1214-sg"].name).toBe("DeepSeek V4.1 Flash 1214 (SG)")
+  expect(m["deepseek-v4.1-flash-sg"]).toBeUndefined()
 })
 
 test("a context the config gives is what is listed, whatever its size", async () => {
@@ -91,7 +97,8 @@ test("deepseek-v4.1-flash lists none on both builds, its paid id too", async () 
   const ai = await listed("workbuddy-ai")
   expect(cn["deepseek-v4.1-flash"].efforts).toEqual(["none", "low", "high", "max"])
   expect(ai["deepseek-v4.1-flash"].efforts).toEqual(["none", "low", "high", "max"])
-  expect(ai["deepseek-v4.1-flash-sg"].efforts).toEqual(["none", "low", "high", "max"])
+  expect(ai["deepseek-v4.1-flash-1214-sg"].efforts).toEqual(["none", "low", "high", "max"])
+  expect(ai["deepseek-v4.1-flash-1214-sg"].apiId).toBe("deepseek-v4.1-flash-sg")
   // its default stays what the config says
   expect(cn["deepseek-v4.1-flash"].effort).toBe("high")
   expect(Object.keys(_internal.configModels(_internal.SITES.workbuddy)["deepseek-v4.1-flash"].variants)).toEqual(["none", "low", "high", "max"])

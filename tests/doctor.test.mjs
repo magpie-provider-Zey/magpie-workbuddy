@@ -29,6 +29,8 @@ test("runDoctor：插件根目录全过，且全程不发网络、不输出凭�
     const text = checks.map((c) => c.label).join("\n")
     assert.match(text, /growth_center 默认关闭/)
     assert.match(text, /README 记录 12-17 指纹/)
+    assert.match(text, /workbuddy-ai 公开模型 id 映射正确/)
+    assert.match(text, /AI 限量表含新公开 id/)
   } finally {
     globalThis.fetch = originalFetch
   }
