@@ -9,6 +9,7 @@
     "index.mjs",
     "src",
     "docs",
+    "assets",
     "README.md",
     "README-TEMPLATE.md",
     "AGENTS.md",
@@ -45,6 +46,7 @@
     "tencent"
   ],
   "license": "MIT",
+  "author": "Zey0829",
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
   },
@@ -64,14 +66,16 @@
     "score": "node scripts/score.mjs",
     "maintenance": "node scripts/check-maintenance.mjs",
     "publish:npm": "node scripts/publish-npm.mjs",
-    "check:ua": "node scripts/check-ua.mjs ."
+    "check:ua": "node scripts/check-ua.mjs .",
+    "doctor": "node scripts/doctor.mjs",
+    "probe": "node scripts/probe-live.mjs"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MYCF711/magpie-workbuddy.git"
+    "url": "git+https://github.com/magpie-provider-Zey/magpie-workbuddy.git"
   },
   "bugs": {
-    "url": "https://github.com/MYCF711/magpie-workbuddy/issues"
+    "url": "https://github.com/magpie-provider-Zey/magpie-workbuddy/issues"
   },
-  "homepage": "https://github.com/MYCF711/magpie-workbuddy#readme"
+  "homepage": "https://github.com/magpie-provider-Zey/magpie-workbuddy#readme"
 }

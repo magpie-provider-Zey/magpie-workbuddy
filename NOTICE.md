@@ -1,6 +1,18 @@
 # NOTICE
 
-本项目的部分**协议原语、兼容实现与工程模式**来自以下以 MIT 许可发布的项目。完整 MIT 正文见 `LICENSE`。
+本仓库位于 GitHub 组织 [magpie-provider-Zey](https://github.com/magpie-provider-Zey/magpie-workbuddy)，是 **MYCF711/magpie-workbuddy** 0.1.8（提交 `5fc7823`，MIT，Copyright (c) 2026 MYCF711）的私有维护副本，在其上完成 2026-12-17 本地打磨与文档统一。完整 MIT 正文见 [LICENSE](./LICENSE)；逐版本改动与验证记录见 [CHANGELOG.md](./CHANGELOG.md)。
+
+## 基线与本地改动
+
+- 基线：`MYCF711/magpie-workbuddy` 0.1.8（commit `5fc7823`，MIT，Copyright (c) 2026 MYCF711）。
+- 第三轮本地打磨（2026-12-17）在已安装副本上做的最小必要改动：
+  - 新增 `src/redact.mjs`、`src/errors.mjs`、`src/request-gate.mjs`、`src/catalog-cache.mjs`、`src/echo-model.mjs`、`src/sse-stream.mjs`、`scripts/doctor.mjs`、`scripts/probe-live.mjs`；
+  - 修改 `src/workbuddy/runtime.mjs`、`src/workbuddy/growth.mjs`、`src/workbuddy/bonus.mjs`、`src/sites.mjs`（仅注释）、`src/api.mjs`、`src/chat.mjs`、`src/openai-sse.mjs`、`src/model-context.mjs`、`scripts/`、`tests/` 与 README / CHANGELOG / NOTICE；
+  - 参考同工作区已打磨插件（magpie-kbot / magpie-freepi / magpie-mcloud 的本地补丁集，MIT）的 SSE 安全网、错误分类、冷却与目录缓存模式，按 WorkBuddy 协议重写，未复制其服务框架或指纹；
+  - 社区回归测试 `tests/community/filtered.test.mjs` 有一条断言适配了新增的 `reasoning` 双写字段（从逐字节相等改为逐帧字段比对），其余 317 条保持原样；
+  - 模型对外 id 未改；2026-12-17 指纹结论只写进注释与文档（`deepseek-v4.1-flash` 两区判 1214，`workbuddy-ai/deepseek-v4.1-flash-sg` 待查）。
+- 第四轮文档统一（2026-12-17）：README / NOTICE / CHANGELOG 按 bohr 风格重写；新增 `assets/icon.png`（与 `src/workbuddy-icon.mjs` 内嵌图标同源）、`.gitattributes`、`.github/workflows/test.yml`；`package.json` 仓库字段指向 `https://github.com/magpie-provider-Zey/magpie-workbuddy` 并加入 `assets`。本轮不改插件代码、测试语义、已安装插件目录与补丁集。
+- 基线快照与可重放补丁集保存在维护者本地补丁目录（不随仓库分发）；重装或升级后先运行 `reapply.ps1`。
 
 ## magpie-community/plugins
 
@@ -8,9 +20,7 @@
 - 许可：MIT
 - 版权：Copyright (c) 2026 magpie-community contributors
 - 吸收内容：
-  - `packages/workbuddy/index.mjs`（0.2.20，commit `add66fc9543d5e18732b0c8ba3a295e754c3bddd`）：
-    WorkBuddy 双 provider 的登录、刷新、会话、模型目录、流式、额度、签到、错误分类实现；
-    该包的 29 个测试文件（318 条）原样作为兼容回归导入 `tests/community/`。
+  - `packages/workbuddy/index.mjs`（0.2.20，commit `add66fc9543d5e18732b0c8ba3a295e754c3bddd`）：WorkBuddy 双 provider 的登录、刷新、会话、模型目录、流式、额度、签到、错误分类实现；该包的 29 个测试文件（318 条）原样作为兼容回归导入 `tests/community/`。
   - `packages/codearts`：SSE 折叠与 tool_calls 合并思路（`src/openai-sse.mjs`）。
   - `packages/zen-free`：Chat accumulator、SSE 帧解析与上限（`src/openai-sse.mjs`）。
   - `packages/raccoon`：OAuth loopback 校验、refresh 单飞与短回放（`src/oauth-pkce.mjs`、`src/refresh-lock.mjs`）。
@@ -33,14 +43,14 @@
 - 版权：Copyright (c) 2026
 - 吸收内容：
   - `lib/events.mjs`：成长中心的三套客户端指纹（desktop / web / 微信小程序）与事件形状，以及任务判据表（`specs`）与手动任务说明（`manualTasks`）。
-  - `lib/engine.mjs`：一轮执行的实测节奏与保底规则 —— 小程序族 45 秒 + 0~10 秒抖动（连发会被上游回滚）、上报后回读进度才领、`已领取 / 限领一次` 不重试、补签按目标日期去重、领奖扫尾覆盖未适配的新任务码。
+  - `lib/engine.mjs`：一轮执行的实测节奏与保底规则——小程序族 45 秒 + 0~10 秒抖动（连发会被上游回滚）、上报后回读进度才领、`已领取 / 限领一次` 不重试、补签按目标日期去重、领奖扫尾覆盖未适配的新任务码。
   - 改写为 `src/workbuddy/events.mjs` 与 `src/workbuddy/growth.mjs`：去掉其看板、独立服务与定时器，只保留「跑一轮」的逻辑，接进 magpie 的 `auth.checkin`。
   - 没有复制其 provider 层（本仓库的 provider 来自 magpie-community/plugins），也没有复制其账号存储、页面与 settings。
 
-## WorkBuddy official app icon
+## WorkBuddy 官方应用图标
 
 - 来源：WorkBuddy 官方 Windows 客户端安装包 `https://download.codebuddy.cn/workbuddy/saas/win32-x64-user/WorkBuddy-win32-x64-user-5.9.3.42398134-d4692421.exe`（2026-11-03 读取），`.rsrc` 里 RT_ICON 组的 256×256 一档，sha256 `f101c1e777dac49e31359f97130d1d34267c175f0e6dda0ee89c057926785758`。
-- 用途：仅用于在 magpie 中标识 WorkBuddy 服务，内嵌为 PNG data URI，不修改图形。
+- 用途：仅用于在 magpie 中标识 WorkBuddy 服务；内嵌为 PNG data URI（`src/workbuddy-icon.mjs`），`assets/icon.png` 为同一份 PNG 的解码副本，不修改图形。
 - 对照：官网 / 文档站 / 国际站三处 favicon 是同一份 `assets/logo.svg`，其 `rect` 的 `rx="20"`（40 宽的一半）为正圆，放进 magpie 的圆角方框容器会四角留空，故不采用。
 - WorkBuddy 名称与图标归腾讯及其关联方所有；本项目不以 MIT 许可再授权该商标素材。
 
@@ -49,11 +59,9 @@
 - `magpie-plugin-scaffold` — https://github.com/MYCF711/magpie-plugin-scaffold
   - 目录结构、九钩契约、检查 / 打分 / 发布脚本、错误码规范、测试结构。
 - `magpie-magicrew-auth` — https://github.com/MYCF711/magpie-magicrew-auth
-  - `src/model-context.mjs` 的递归索引与 TTL 缓存模式。
-  - 工具 schema 兼容改写思路与边界（`src/tool-schema.mjs`）。
-  - `renewOnce` 按 siteId + account 去重（`src/refresh-lock.mjs`）。
+  - `src/model-context.mjs` 的递归索引与 TTL 缓存模式；工具 schema 兼容改写思路与边界（`src/tool-schema.mjs`）；`renewOnce` 按 siteId + account 去重（`src/refresh-lock.mjs`）。
 - `magpie-officeace` — 刷新单飞的键控思路（`src/refresh-lock.mjs`）。
 - `magpie-trustoken-auth` — PKCE S256 / loopback 回调（`src/oauth-pkce.mjs`）。
 - `magpie-loomy-auth` — 挂载测试结构（`tests/mount.test.mjs`）。
 
-以上项目的版权归各自作者所有，按 MIT 许可使用。本项目自身同样以 MIT 许可发布。
+以上项目的版权归各自作者所有，按 MIT 许可使用。本项目自身同样以 MIT 许可发布；本仓库与 WorkBuddy / 腾讯没有关联，协议信息来自对桌面客户端的静态分析与真机验证。

@@ -11,6 +11,8 @@ const CN_MODELS = [
   ["hy4-preview-f", "Hy4 preview", 1000000, ["high"]],
   ["hy3", "Hy3", 192000, ["low", "high"]],
   ["hy3-x", "Hy3-X", 192000, ["low", "high"]],
+  // 2026-12-17 指纹（3489 模型实验室）：workbuddy/deepseek-v4.1-flash 判为 1214。
+  // 模型 id 保持不变；显示名由 magpie 的 settings/modelNames 管，插件静态表只做兜底。
   ["deepseek-v4.1-flash", "Deepseek-V4.1-Flash", 1000000, ["none", "low", "high", "max"]],
   ["glm-5.3", "GLM-5.3", 1000000, ["low", "high", "max"]],
   ["glm-5.3-flash", "GLM-5.3-Flash", 1000000, ["low", "high", "max"]],
@@ -42,6 +44,11 @@ const AI_MODELS = [
   ["kimi-k2.6", "Kimi-K2.6", 256000],
   ["minimax-m3", "MiniMax-M3", 512000],
 ]
+
+// 2026-12-17 指纹（3489 模型实验室）：workbuddy-ai/deepseek-v4.1-flash 判为 1214；
+// workbuddy-ai/deepseek-v4.1-flash-sg 当轮不在指纹名单，版本待查（OFF_TAKEN 仍把它与
+// deepseek-v4.1-flash 一起当作可关闭思考的同一家族）。两者都可能出现在账号的
+// /v3/config 实时目录里，所以静态表不强行重复列出；模型 id 不改，显示名归 settings 管。
 
 // Both providers are the same WorkBuddy product, so they share the official
 // app icon (the rounded-square mark from WorkBuddy's own Windows installer)

@@ -374,7 +374,11 @@ export async function foldOpenAI(events, { id, model } = {}) {
     role: "assistant",
     content: content.length > 0 ? content.join("") : sortedCalls.length > 0 ? null : "",
   }
-  if (reasoning.length > 0) message.reasoning_content = reasoning.join("")
+  // reasoning_content ↔ reasoning 双写：只读其中一个字段的客户端都能拿到思考内容
+  if (reasoning.length > 0) {
+    message.reasoning_content = reasoning.join("")
+    message.reasoning = message.reasoning_content
+  }
   if (sortedCalls.length > 0) message.tool_calls = sortedCalls
 
   const completion = {

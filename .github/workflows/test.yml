@@ -1,0 +1,34 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax check
+        run: |
+          node --check index.mjs
+          for file in src/*.mjs src/workbuddy/*.mjs scripts/*.mjs; do node --check "$file"; done
+
+      - name: Rule check
+        run: node scripts/check.mjs
+
+      - name: Node tests (240)
+        run: npm test
+
+      # tests/community 使用 bun:test；社区回归 318 条需要 Bun。
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Community tests (318)
+        run: npm run test:community

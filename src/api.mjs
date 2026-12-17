@@ -11,6 +11,7 @@
 
 import { BASE } from "./context.mjs"
 import { SITES, agentOf } from "./sites.mjs"
+import { redactText } from "./redact.mjs"
 
 /** 上游给的业务错误。带上 status 与 code，调用方才能分流。 */
 export class ApiError extends Error {
@@ -64,10 +65,10 @@ export async function read(res, url = "") {
   try {
     body = text ? JSON.parse(text) : {}
   } catch {
-    throw new ApiError(`返回的不是 JSON：${text.slice(0, 200)}`, { status: res.status, url })
+    throw new ApiError(`返回的不是 JSON：${redactText(text.slice(0, 200))}`, { status: res.status, url })
   }
   if (!res.ok) {
-    throw new ApiError(body?.message || `HTTP ${res.status}`, {
+    throw new ApiError(redactText(body?.message || `HTTP ${res.status}`), {
       status: res.status,
       code: String(body?.code ?? ""),
       url,

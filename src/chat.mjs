@@ -46,7 +46,7 @@ export function withUsage(body) {
  */
 
 /** 把一段完整的回复包成最小可用的 SSE 流（上游不增量时用） */
-export function singleShotToSSE({ id = "chatcmpl-1", model = "", text = "", usage = null }) {
+export function singleShotToSSE({ id = "chatcmpl-1", model = "", text = "", usage = null, reasoning = "" }) {
   const enc = new TextEncoder()
   const chunk = (delta, finish = null, extra = {}) =>
     enc.encode(
@@ -59,7 +59,9 @@ export function singleShotToSSE({ id = "chatcmpl-1", model = "", text = "", usag
       })}\n\n`,
     )
 
-  const parts = [chunk({ role: "assistant" }), chunk({ content: text }), chunk({}, "stop")]
+  const parts = [chunk({ role: "assistant" })]
+  if (reasoning) parts.push(chunk({ reasoning_content: reasoning, reasoning }))
+  parts.push(chunk({ content: text }), chunk({}, "stop"))
   if (usage) parts.push(enc.encode(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", choices: [], usage })}\n\n`))
   parts.push(enc.encode("data: [DONE]\n\n"))
 

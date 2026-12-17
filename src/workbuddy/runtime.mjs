@@ -18,6 +18,18 @@ import { gzipSync } from "node:zlib"
 import { SITES, agentOf } from "../sites.mjs"
 import { fetchCompensation, claimCompensation, compensationOf, describeCompensationFailure } from "./bonus.mjs"
 import { GrowthError, createGrowth } from "./growth.mjs"
+import { redactText } from "../redact.mjs"
+import {
+  KIND_HEADER,
+  classifyResponse,
+  cooldownResponse,
+  timeoutResponse,
+  abortResponse,
+} from "../errors.mjs"
+import { createRequestGate } from "../request-gate.mjs"
+import { createCatalogCache } from "../catalog-cache.mjs"
+import { normalizeSuccessResponse } from "../echo-model.mjs"
+import { fetchWithFirstPacketTimeout, firstPacketTimeoutMs, streamIdleTimeoutMs } from "../sse-stream.mjs"
 
 const APP_VERSION = "2.0.0" // the version WorkBuddy's sign-in page is opened with
 const POLL_MS = 1000
@@ -130,12 +142,27 @@ async function call(site, method, path, headers = {}, body) {
   } catch {}
   const code = Number.parseInt(env.code, 10) || 0
   if (!res.ok) {
-    const why = env.msg || env.message || env.error?.message || text.slice(0, 200) || res.statusText
-    const said = code ? env.msg || `error ${code}` : env.msg || statusText(res.status)
+    const why = redactText(env.msg || env.message || env.error?.message || text.slice(0, 200) || res.statusText)
+    const said = redactText(code ? env.msg || `error ${code}` : env.msg || statusText(res.status))
     throw new WBError(`${site.name}: ${why} (HTTP ${res.status}${env.code ? ", code " + env.code : ""})`, env.code, res.status, said)
   }
-  if (env.code) throw new WBError(`${site.name}: ${env.msg || "error"} (${env.code})`, env.code, res.status, env.msg || `error ${code}`)
+  if (env.code) {
+    const msg = redactText(env.msg || "error")
+    throw new WBError(`${site.name}: ${msg} (${env.code})`, env.code, res.status, redactText(env.msg || `error ${code}`))
+  }
   return env.data
+}
+
+/** 账号身份的哈希键：冷却/目录缓存只用哈希，内存里不落明文 API key。 */
+function accountKeyOf(site, a) {
+  const identity = [
+    site.id,
+    a?.source ?? "",
+    a?.uid ?? "",
+    a?.enterpriseId ?? "",
+    a?.source === "key" ? a?.key ?? "" : a?.accountId ?? "",
+  ].join("|")
+  return `${site.id}:${createHash("sha256").update(identity).digest("hex").slice(0, 24)}`
 }
 
 function domainOf(site, a) {
@@ -230,7 +257,7 @@ async function fresh(site, client, a) {
   } catch (e) {
     if (a.access) return a
     if (e?.bare) throw e
-    throw new Error(`WorkBuddy token refresh: ${e?.said ?? e?.message ?? e}`)
+    throw new Error(`WorkBuddy token refresh: ${redactText(e?.said ?? e?.message ?? e)}`)
   }
 }
 
@@ -247,7 +274,7 @@ async function refreshed(site, auth) {
     next = await renew(site, auth)
   } catch (e) {
     if (e?.bare) throw e
-    throw new Error(`WorkBuddy token refresh: ${e?.said ?? e?.message ?? e}`)
+    throw new Error(`WorkBuddy token refresh: ${redactText(e?.said ?? e?.message ?? e)}`)
   }
   const out = {}
   for (const k of TOKEN_FIELDS) if (k in next && next[k] !== auth[k]) out[k] = next[k]
@@ -1577,9 +1604,11 @@ function unsaid(res) {
   const dec = new TextDecoder()
   const enc = new TextEncoder()
   let rest = ""
+  let eol = null
   let open = true // the reply may still be the filter's
   let said = ""
   let held = [] // events held while it may be
+  const render = (ev) => (eol && eol !== "\n" ? ev.replace(/\n/g, eol) : ev)
   const chunkOf = (ev) => {
     const m = /^data:\s?(.*)$/m.exec(ev)
     if (!m || m[1] === "[DONE]") return null
@@ -1635,15 +1664,22 @@ function unsaid(res) {
   const body = res.body.pipeThrough(
     new TransformStream({
       transform(chunk, ctl) {
-        rest = (rest + dec.decode(chunk, { stream: true })).replace(/\r\n/g, "\n")
+        const raw = rest + dec.decode(chunk, { stream: true })
+        if (eol === null) {
+          const at = raw.indexOf("\n")
+          if (at >= 0) eol = at > 0 && raw[at - 1] === "\r" ? "\r\n" : "\n"
+        }
+        rest = raw.replace(/\r\n/g, "\n")
         const evs = rest.split("\n\n")
         rest = evs.pop()
         const out = evs.flatMap(event)
-        if (out.length) ctl.enqueue(enc.encode(out.map((e) => e + "\n\n").join("")))
+        const nl = eol ?? "\n"
+        if (out.length) ctl.enqueue(enc.encode(out.map(render).join(nl + nl) + nl + nl))
       },
       flush(ctl) {
         rest += dec.decode()
-        const out = held.map((e) => e + "\n\n").join("") + rest
+        const nl = eol ?? "\n"
+        const out = held.map((e) => render(e) + nl + nl).join("") + render(rest)
         held = []
         if (out) ctl.enqueue(enc.encode(out))
       },
@@ -1973,9 +2009,9 @@ async function reissued(site, client, getAuth, a, began) {
       // spent by someone else, who saved what it gave
       const saved = await newer()
       if (saved) return { a: saved }
-      return { why: `it refused the refresh token too (${e.said ?? e.message})`, kind: "refresh refused" }
+      return { why: `it refused the refresh token too (${redactText(e.said ?? e.message)})`, kind: "refresh refused" }
     }
-    return { why: `renewing it failed: ${e?.said ?? e?.message ?? e}`, kind: "unknown" }
+    return { why: `renewing it failed: ${redactText(e?.said ?? e?.message ?? e)}`, kind: "unknown" }
   }
 }
 
@@ -1990,8 +2026,10 @@ const gone = (a, r, tokenRefused) =>
 // refusedText says WorkBuddy refused a's sign-in, why it wasn't renewed,
 // and what to do.
 function refusedText(site, a, why, note) {
+  const safeWhy = why ? redactText(why) : ""
+  const safeNote = note ? redactText(note) : ""
   return (
-    `${site.name} refused this account's sign-in (401)${why ? "; " + why : ""}. ${note ? note + " " : ""}` +
+    `${site.name} refused this account's sign-in (401)${safeWhy ? "; " + safeWhy : ""}. ${safeNote ? safeNote + " " : ""}` +
     (a.source === "desktop"
       ? `Sign in to ${site.name} desktop again; magpie reads its sign-in on the next request.`
       : `Sign in to it again in magpie: Providers → ${site.name} → this account's Sign in again.`)
@@ -2002,7 +2040,8 @@ function refusedText(site, a, why, note) {
 // (401): a key isn't renewed, so it says to check the key. Marked expired
 // only on WorkBuddy's word that the token itself is refused (invalidToken).
 function keyRefused(site, expired, note) {
-  const message = `${site.name} refused this API key (401). ${note ? note + " " : ""}Check the key at ${site.keys}, then add it again in magpie: Providers → ${site.name}.`
+  const safeNote = note ? redactText(note) : ""
+  const message = `${site.name} refused this API key (401). ${safeNote ? safeNote + " " : ""}Check the key at ${site.keys}, then add it again in magpie: Providers → ${site.name}.`
   return new Response(JSON.stringify({ error: { message, type: "authentication_error", code: 401 } }), {
     status: 401,
     statusText: "Unauthorized",
@@ -2037,7 +2076,7 @@ async function meter(site, a, path, body = {}) {
     parsed = false
   }
   if (res.ok && !parsed) {
-    const unreadable = raw.trim().slice(0, 120) || "(empty)"
+    const unreadable = redactText(raw.trim().slice(0, 120)) || "(empty)"
     throw Object.assign(new Error(`unreadable reply ${unreadable}`), { status: res.status, code: 0, unreadable: true })
   }
   const code = Number.parseInt(env.code, 10) || 0
@@ -2045,7 +2084,7 @@ async function meter(site, a, path, body = {}) {
   // it, for usage's one renewal on a 401 (reissued) and check-in's outcomes
   const said = { status: res.status, code }
   if (!res.ok) said.invalidToken = invalidToken(res)
-  const err = (message) => Object.assign(new Error(message), said)
+  const err = (message) => Object.assign(new Error(redactText(message)), said)
   if (!res.ok) {
     if (code) throw err(env.msg || `error ${code}`)
     if (env.msg) throw err(env.msg)
@@ -3323,7 +3362,7 @@ async function readCatalogPage(site, a, path) {
   const res = await fetch(site.endpoint + path, { headers, signal: AbortSignal.timeout(15000) })
   const env = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(`${site.name}'s ${path}: HTTP ${res.status}`)
-  if (env.code) throw new Error(`${site.name}'s ${path}: ${env.msg} (${env.code})`)
+  if (env.code) throw new Error(`${site.name}'s ${path}: ${redactText(env.msg)} (${env.code})`)
   return env.data ?? {}
 }
 
@@ -3489,10 +3528,10 @@ const BILLING_ORIGIN = "https://www.codebuddy.cn"
 // The edge's refusals: it never acted on the request, so the same call is safe
 // to send again. Kept as a set so the retry test stays one expression.
 const EDGE_RETRIES = new Set([502, 503, 504])
-// GROWTH_CENTER is the switch. It defaults on: the whole point of wiring this
-// into the check-in hook is that nobody has to remember to click anything, and
-// every action is idempotent per Beijing day. Turning it off is the escape hatch
-// for an account whose activity someone wants to keep manual.
+// GROWTH_CENTER is the switch. It is opt-in (default off): the growth centre
+// claims gifts, spends streak make-up cards, redeems tiers and draws the
+// lottery, so an unset switch must not spend anything. Users who want the
+// daily round turn it on explicitly; every action is idempotent per Beijing day.
 const GROWTH_CENTER = "growth_center"
 
 function growthOriginOf(site) {
@@ -3610,7 +3649,7 @@ function startGrowth(site, a, magpie) {
   // No magpie means no host: the module is being driven by a test or a script,
   // and a background round there would both outlive the test and hit a mock.
   if (!magpie) return
-  if (magpie.option?.(site.id, GROWTH_CENTER) === false) return
+  if (magpie.option?.(site.id, GROWTH_CENTER) !== true) return
   // uid is the identity here: accountId is a display name (a short one like "u"
   // is a real possibility), and two accounts sharing one state file would
   // resume each other's daily counts.
@@ -3624,7 +3663,7 @@ function startGrowth(site, a, magpie) {
       account: { id: key, name: a.accountId || "", auth: a },
       client: growthClientOf(site, a),
       state,
-      log: (message) => console.error(`[workbuddy-growth] ${key} ${message}`),
+      log: (message) => console.error(`[workbuddy-growth] ${key} ${redactText(message)}`),
     })
     try {
       // check-in is not repeated here: checkinOf already ran it a moment ago,
@@ -3635,7 +3674,7 @@ function startGrowth(site, a, magpie) {
       writeGrowthState(site, all)
     }
   })()
-    .catch((e) => console.error(`[workbuddy-growth] ${key} 本轮失败：${e.message}`))
+    .catch((e) => console.error(`[workbuddy-growth] ${key} 本轮失败：${redactText(e.message)}`))
     .finally(() => growthRunning.delete(key))
   growthRunning.set(key, job)
 }
@@ -3701,12 +3740,17 @@ const PRICE_TTL = 60_000
 // rests that model alone and asks another provider of it; they name no
 // quota or credit, which would rest the whole account as out of credit.
 function notFree(site, model, why) {
+  const safeWhy = why ? redactText(why) : ""
   const msg = why
-    ? `${site.name}'s model list couldn't be read (${why}), so whether model ${model || "(none)"} is free is unknown; with "Free models only" on it isn't sent`
+    ? `${site.name}'s model list couldn't be read (${safeWhy}), so whether model ${model || "(none)"} is free is unknown; with "Free models only" on it isn't sent`
     : `model ${model || "(none)"} is not available while "Free models only" is on: ${site.name} charges for it. Turn the switch off in ${site.name}'s provider settings to use it`
   return new Response(JSON.stringify({ error: { message: msg, type: "invalid_request_error", code: why ? "free_only_unknown" : "model_not_found" } }), {
     status: why ? 503 : 404,
-    headers: { "content-type": "application/json", "X-Magpie-Sign-In": "kept" },
+    headers: {
+      "content-type": "application/json",
+      "X-Magpie-Sign-In": "kept",
+      [KIND_HEADER]: why ? "free_only_unknown" : "free_only_model",
+    },
   })
 }
 
@@ -3744,18 +3788,17 @@ function makePlugin(site) {
   // account. Bounded as refusedSystems is.
   const commaSystems = new Set()
   return async ({ client, magpie }) => {
-  // each account's list as last read, for FREE_ONLY: {at, list}
-  const lists = new Map()
-  const listKey = (a) => `${a.uid ?? ""}|${a.enterpriseId ?? ""}|${a.source === "key" ? a.key : ""}`
-  // listed is the account's live list, read again past PRICE_TTL
-  const listed = async (a, fresh = false) => {
-    const k = listKey(a)
-    const was = lists.get(k)
-    if (!fresh && was && Date.now() - was.at < PRICE_TTL) return was.list
-    const list = await liveModels(site, a, { scoped: magpie?.option?.(site.id, EXTENDED_CATALOG) === true })
-    lists.set(k, { at: Date.now(), list })
-    if (lists.size > 64) lists.delete(lists.keys().next().value)
-    return list
+  // per-account pacing/cooldown and catalog cache live per plugin instance
+  const gate = createRequestGate()
+  const catalogCache = createCatalogCache()
+  const cacheKey = (a) => accountKeyOf(site, a)
+  // listed is the account's live list: TTL + single-flight + last-good on
+  // failure (never cached); allowStale=false for the FREE_ONLY gate so a stale
+  // price can never let a paid model through.
+  const listed = async (a, fresh = false, allowStale = true) => {
+    const key = cacheKey(a)
+    const scoped = magpie?.option?.(site.id, EXTENDED_CATALOG) === true
+    return catalogCache.read(key, () => liveModels(site, a, { scoped }), { fresh, allowStale })
   }
   // effortList is the list a chat's default effort is read from
   // (withDefaultEffort): listed's, or null when there is none to read — a
@@ -3765,7 +3808,7 @@ function makePlugin(site) {
   const unlisted = new Map()
   const effortList = async (a) => {
     if (a.source === "key" && !remoteConfig(a.key)) return null
-    const k = listKey(a)
+    const k = cacheKey(a)
     if (Date.now() - (unlisted.get(k) ?? 0) < PRICE_TTL) return null
     try {
       return await listed(a)
@@ -3832,7 +3875,7 @@ function makePlugin(site) {
           }
           let ms
           try {
-            ms = await listed(a, true)
+            ms = await listed(a, true, !freeOnly())
           } catch (e) {
             if (freeOnly()) throw e
             return provider.models
@@ -3844,7 +3887,7 @@ function makePlugin(site) {
         let ms
         try {
           const a = await current(site, client, auth)
-          ms = await listed(a, true)
+          ms = await listed(a, true, !freeOnly())
         } catch (e) {
           // with the switch on, a list without prices would offer models
           // that cost credits: the failure goes up, and magpie keeps the
@@ -3936,10 +3979,11 @@ function makePlugin(site) {
           // routing block; older magpie ignores the field and keeps it in the
           // plugin-options block at the bottom.
           placement: "top",
+          default: false,
           label: "Growth centre on check-in",
-          description: `Runs ${site.name}'s growth centre in the background after the daily check-in: claimable tasks, the first Buddy, cat travel, streak make-up cards and redemptions, the lottery, the new-user gift and the activity compensation. Every action is idempotent per Beijing day, so a repeat run only re-reads the list and stops. It runs unless this switch is turned off — never set is treated as on.`,
+          description: `Runs ${site.name}'s growth centre in the background after the daily check-in: claimable tasks, the first Buddy, cat travel, streak make-up cards and redemptions, the lottery, the new-user gift and the activity compensation. Every action is idempotent per Beijing day, so a repeat run only re-reads the list and stops. Off by default — turn this switch on to let it claim/spend rewards automatically.`,
           labels: { zh: "签到顺带跑成长中心" },
-          descriptions: { zh: `每日签到成功后在后台跑一遍成长中心：可领的任务、首只 Buddy、猫猫旅行、连登补签与兑换、抽奖、新手礼包、活动补偿。所有动作按北京自然日幂等，重复触发只会重新读一次列表就停。没设置过时按开启处理，关掉之后只签到。` },
+          descriptions: { zh: `每日签到成功后在后台跑一遍成长中心：可领的任务、首只 Buddy、猫猫旅行、连登补签与兑换、抽奖、新手礼包、活动补偿。所有动作按北京自然日幂等，重复触发只会重新读一次列表就停。默认关闭；打开后才会自动领取/消耗奖励，关掉只签到。` },
         }]),
       ],
       async loader(getAuth) {
@@ -3989,7 +4033,7 @@ function makePlugin(site) {
               const model = (chat ?? chatOf(typeof body === "string" ? body : bodyString(body)))?.model
               let list
               try {
-                list = await listed(a)
+                list = await listed(a, false, false)
               } catch (e) {
                 return notFree(site, model, e?.message ?? String(e))
               }
@@ -4003,13 +4047,36 @@ function makePlugin(site) {
             chatHeaders(site, headers)
             let who = scopeOf(a)
             let ids = attendChat(headers, chat, session, who)
-            const post = (b) => {
+            const post = async (b) => {
               // a chat goes gzipped, as WorkBuddy's client sends it
               // (gzipped); its size on the wire is what unanswered weighs
               const z = gzipped(completion, b)
               if (z) headers.set("Content-Encoding", "gzip")
               else headers.delete("Content-Encoding")
-              return fetch(req ? req.url : input, { ...init, method: init?.method ?? req?.method, headers, body: z ?? b }).catch((e) => unanswered(site, a, z ?? b, e, init?.signal))
+              const gateKey = accountKeyOf(site, a)
+              const blocked = gate.check(gateKey)
+              if (blocked.limited) return cooldownResponse(site, blocked)
+              try {
+                await gate.acquire(gateKey, { signal: init?.signal })
+              } catch {
+                return abortResponse(site)
+              }
+              const packetMs = firstPacketTimeoutMs()
+              try {
+                const got = await fetchWithFirstPacketTimeout(
+                  fetch,
+                  req ? req.url : input,
+                  { ...init, method: init?.method ?? req?.method, headers, body: z ?? b },
+                  packetMs,
+                  { signal: init?.signal },
+                )
+                if (got.status < 400) gate.noteSuccess(gateKey)
+                return got
+              } catch (e) {
+                if (init?.signal?.aborted || e?.name === "AbortError") return abortResponse(site)
+                if (e?.name === "TimeoutError" || e?.code === "upstream_timeout") return timeoutResponse(site, packetMs)
+                return unanswered(site, a, z ?? b, e, init?.signal)
+              }
             }
             // a 401 is answered once, on whichever try meets it: by a
             // sign-in with another access token (reissued), the request
@@ -4057,6 +4124,7 @@ function makePlugin(site) {
             // a model known to turn tool results then the user's message away
             // gets the empty reply between them up front (see endsAfterTools)
             const model = chat?.model
+            const requestedModel = typeof model === "string" ? model : ""
             // a system prompt WorkBuddy refused before goes as the user's
             // words at once (see systemAsUser)
             const sysKey = native ? "" : systemKeyOf(chat)
@@ -4129,8 +4197,20 @@ function makePlugin(site) {
               }
             }
             if (ours.has(res)) return res
+            if (res.status >= 400) {
+              const done = await explained(res)
+              return classifyResponse(done, { gate, key: accountKeyOf(site, a), site })
+            }
             // renewed here: a mark the account had comes off
-            return res.status >= 400 ? explained(res) : kept(native ? res : unsaid(await renamed(res, names)), renewed ? "renewed" : "kept")
+            const success = native ? res : unsaid(await renamed(res, names))
+            const normalized = await normalizeSuccessResponse(success, {
+              requestedModel,
+              site,
+              native,
+              firstChunkTimeoutMs: firstPacketTimeoutMs(),
+              idleTimeoutMs: streamIdleTimeoutMs(),
+            })
+            return kept(normalized, renewed ? "renewed" : "kept")
           },
         }
       },
@@ -4240,7 +4320,7 @@ function makePlugin(site) {
           }
           return { ...out, signIn: said }
         } catch (e) {
-          return { error: e?.message ?? String(e), signIn: "kept" }
+          return { error: redactText(e?.message ?? String(e)), signIn: "kept" }
         }
       },
       methods: [
@@ -4330,6 +4410,7 @@ function kept(res, said = "kept") {
 // signedOut's.
 async function explained(res) {
   const text = await res.text()
+  const safeText = redactText(text)
   const again = (b) => {
     const headers = new Headers(res.headers)
     headers.delete("content-length")
@@ -4351,7 +4432,7 @@ async function explained(res) {
   const isRefused = REFUSED.test(text)
   const isRestricted = !isRefused && (codes.includes(RESTRICTED_CODE) || RESTRICTED_TEXT.test(text))
   const isExhausted = !isRestricted && (codes.includes(14018) || EXHAUSTED_TEXT.test(text))
-  if (!isRefused && !isRestricted && !isExhausted) return again(text)
+  if (!isRefused && !isRestricted && !isExhausted) return again(safeText)
 
   let msg = text.trim()
   if (at && typeof at.message === "string") msg = at.message
@@ -4367,12 +4448,14 @@ async function explained(res) {
   // — the person, or the agent they paste it to — can go and read it. It goes
   // before the hint, never after: the hint is the message's end.
   const where = isRefused ? `${REFUSED_DOC} — ` : ""
-  msg = `${msg} — ${where}${hint}`
+  const safeMsg = redactText(msg)
+  msg = `${safeMsg} — ${where}${hint}`
   const headers = new Headers(res.headers)
   headers.set("content-type", "application/json")
   headers.delete("content-length")
   headers.delete("content-encoding")
   headers.set("X-Magpie-Sign-In", "kept")
+  headers.set(KIND_HEADER, isRefused ? "content_filtered" : isRestricted ? "risk_control" : "quota")
   return new Response(JSON.stringify({ error: { message: msg, type, code: errCode } }), { status: res.status, statusText: res.statusText, headers })
 }
 

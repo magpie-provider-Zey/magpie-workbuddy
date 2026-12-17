@@ -14,6 +14,7 @@
 
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
+import { redactText } from "../redact.mjs"
 import {
   specs,
   manualTasks,
@@ -73,7 +74,7 @@ const PENDING_BENEFIT = /已领取|限领一次|无.*活动|活动.*结束|未�
 // growth 只关心「是不是业务拒绝」「是不是限流」「是不是没登录」，别的都算失败。
 export class GrowthError extends Error {
   constructor(path, status, payload) {
-    super(`${path}: HTTP ${status}，${payload?.msg || payload?.message || `code=${payload?.code}`}`)
+    super(`${path}: HTTP ${status}，${redactText(payload?.msg || payload?.message || `code=${payload?.code}`)}`)
     this.code = payload?.code
     this.status = status
   }

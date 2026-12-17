@@ -7,6 +7,8 @@
 //
 // 一次性活动默认不自动领取；运行时只有用户显式打开插件选项才调用 claim。
 
+import { redactText } from "../redact.mjs"
+
 export const COMPENSATION_STATUS_PATH = "/billing/meter/compensation-status"
 export const COMPENSATION_CLAIM_PATH = "/billing/meter/claim-compensation"
 
@@ -25,7 +27,7 @@ function parse(text) {
   try {
     return text ? JSON.parse(text) : {}
   } catch {
-    throw new BonusError(`返回的不是 JSON：${text.slice(0, 200)}`, { kind: "shape" })
+    throw new BonusError(`返回的不是 JSON：${redactText(text.slice(0, 200))}`, { kind: "shape" })
   }
 }
 
@@ -35,7 +37,7 @@ function envelope(body, { requireData = true } = {}) {
   }
   const code = Number(body.code ?? 0)
   if (!Number.isFinite(code) || code !== 0) {
-    throw new BonusError(String(body.msg || body.message || `业务码 ${body.code}`), {
+    throw new BonusError(redactText(String(body.msg || body.message || `业务码 ${body.code}`)), {
       kind: "upstream",
       code: String(body.code ?? ""),
     })
@@ -90,7 +92,7 @@ export async function fetchCompensation({ base, headers, fetcher = fetch, timeou
     out = await post(base, COMPENSATION_STATUS_PATH, headers, { fetcher, timeoutMs })
   } catch (e) {
     if (e instanceof BonusError) throw e
-    throw new BonusError(`请求补偿状态失败：${e?.message ?? String(e)}`, { kind: "network" })
+    throw new BonusError(`请求补偿状态失败：${redactText(e?.message ?? String(e))}`, { kind: "network" })
   }
   if (!out.res.ok) {
     throw new BonusError(`补偿状态 HTTP ${out.res.status}`, { status: out.res.status, url: out.url })
@@ -107,7 +109,7 @@ export async function claimCompensation({ base, headers, fetcher = fetch, timeou
     out = await post(base, COMPENSATION_CLAIM_PATH, headers, { fetcher, timeoutMs })
   } catch (e) {
     if (e instanceof BonusError) throw e
-    throw new BonusError(`领取补偿失败：${e?.message ?? String(e)}`, { kind: "network" })
+    throw new BonusError(`领取补偿失败：${redactText(e?.message ?? String(e))}`, { kind: "network" })
   }
   if (!out.res.ok) {
     throw new BonusError(`领取补偿 HTTP ${out.res.status}`, { status: out.res.status, url: out.url })
@@ -117,8 +119,8 @@ export async function claimCompensation({ base, headers, fetcher = fetch, timeou
 }
 
 export function describeCompensationFailure(error) {
-  if (!(error instanceof BonusError)) return String(error?.message ?? error)
-  if (error.kind === "network") return `请求失败：${error.message}`
-  if (error.kind === "shape") return `响应格式不认识：${error.message}`
-  return `上游拒绝${error.code ? `（业务码 ${error.code}）` : ""}：${error.message}`
+  if (!(error instanceof BonusError)) return redactText(String(error?.message ?? error))
+  if (error.kind === "network") return `请求失败：${redactText(error.message)}`
+  if (error.kind === "shape") return `响应格式不认识：${redactText(error.message)}`
+  return `上游拒绝${error.code ? `（业务码 ${error.code}）` : ""}：${redactText(error.message)}`
 }

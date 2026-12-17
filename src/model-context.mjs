@@ -70,32 +70,38 @@ export function createModelContext({
   /** @type {{ exact: Map<string, number>, tails: Map<string, number>, entries: { key: string, context: number }[] } | null} */
   let index = null
   let loadedAt = 0
+  let lastError = null
+
+  function emptyState() {
+    return { exact: new Map(), tails: new Map(), entries: [] }
+  }
 
   function load() {
     const at = now()
     if (index && at - loadedAt < cacheMs) return index
 
-    const state = { exact: new Map(), tails: new Map(), entries: [] }
+    const state = emptyState()
     let raw = null
     try {
       raw = readFile(libraryPath, "utf8")
-    } catch {
-      // 文件不存在 / 没权限：不是错误，就是查不到
-      raw = null
+    } catch (error) {
+      lastError = error
+      // 文件不存在 / 没权限：不是错误，就是查不到；有 last-good 就先继续用它
+      return index ?? state
     }
     if (raw != null) {
       try {
         buildIndex(JSON.parse(String(raw)), state)
-      } catch {
-        // 坏 JSON 与不存在等价：清空索引，不抛
-        state.exact.clear()
-        state.tails.clear()
-        state.entries.length = 0
+      } catch (error) {
+        // 坏 JSON：不覆盖 last-good，也不把空索引缓存成成功
+        lastError = error
+        return index ?? state
       }
     }
-
+    // 读成功（文件存在且是合法 JSON）才更新缓存；失败不缓存，下一次调用会重试
     index = state
     loadedAt = at
+    lastError = null
     return index
   }
 
@@ -140,6 +146,12 @@ export function createModelContext({
     clear() {
       index = null
       loadedAt = 0
+      lastError = null
+    },
+
+    /** 最近一次读取失败的原因（诊断用；成功或未失败为 null） */
+    get lastError() {
+      return lastError
     },
 
     /** 索引里唯一模型 id 的数量（读取即触发加载） */

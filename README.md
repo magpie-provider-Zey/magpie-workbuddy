@@ -1,136 +1,273 @@
-# WorkBuddy 双区 · magpie 供应商插件
+<div align="center">
 
-**一个插件包，两张供应商卡：`workbuddy` 接腾讯 WorkBuddy 国服，`workbuddy-ai` 接 WorkBuddy AI 国际服。登录态、模型目录、额度与签到互不覆盖。**
+<img src="assets/icon.png" width="112" alt="WorkBuddy 双区">
 
-把国服 `copilot.tencent.com` 与国际服 `www.workbuddy.ai` 放进同一个 magpie 插件包，做成两个独立供应商、两组登录态、两份模型目录。它保留 `magpie-community/plugins` WorkBuddy 0.2.20 的完整行为，并补上 Jet Hub 的 scoped 双目录与国服限时补偿。浏览器登录、桌面登录、API Key、刷新、企业头、Messages/Chat 分流和额度由共享核心处理；域名、产品码、图标、静态模型与签到/补偿能力放在两个站点适配器里，互不覆盖。下面先给安装和功能，再解释共享与独立边界、验证证据和已知限制。
+# WorkBuddy 双区 for magpie
 
-```
-2 个供应商    浏览器登录 / 桌面登录 / API Key，三选一
-31 条静态模型  登录后跟随账号的 /v3/config 实时上下架
-2 种协议      Claude 走 Anthropic Messages，其余走 OpenAI Chat Completions
-3 个开关      仅免费模型 · 增强模型目录 · 签到后自动领取限时补偿
-318 + 173     社区兼容回归 + 本仓库单元 / 契约测试
-```
+### 一个插件包两张卡：国服 `workbuddy` 与 国际版 `workbuddy-ai`，登录态、模型目录、额度互不覆盖。
 
-> 非官方社区插件。WorkBuddy 的接口与客户端指纹可能变化；本仓库不代理、不缓存对话内容，请求直接发往对应站点。
+[![version](https://img.shields.io/badge/version-0.1.8-111111)](CHANGELOG.md)
+[![providers](https://img.shields.io/badge/providers-workbuddy%20%2B%20workbuddy--ai-2f81f7)](#通道)
+[![models](https://img.shields.io/badge/models-21%20%2B%2031-6ea8fe)](#模型目录)
+[![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
----
+<sub>私人仓库 · 仅限受邀成员使用 · 基于 <code>MYCF711/magpie-workbuddy</code> 0.1.8 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
 
-## 功能
-
-- **一个包，两个独立供应商**：`WorkBuddyAuthPlugin` 与 `WorkBuddyAIAuthPlugin` 是两个具名导出，magpie 把每个导出当成独立插件实例；两个 `auth`、两组账号、两份模型列表，不会串号。两个 provider 共用 WorkBuddy 官方应用图标（取自官方 Windows 客户端安装包的 256×256 圆角方形图标，内嵌 PNG data URI）。
-- **三种登录**：
-  - WorkBuddy 官方登录页：插件打开浏览器，按桌面客户端的方式轮询登录状态，最多 5 分钟，不用粘贴。
-  - 桌面客户端登录态：读取本机 WorkBuddy 客户端自己的登录文件，只读不改；5.6 以后加密的版本会明确提示改用浏览器登录。
-  - API Key：在站点 `/profile/keys` 创建，插件按官方 CLI 的方式同时发送 `X-API-Key` 与 `Authorization: Bearer`。
-- **企业 / 团队账号**：登录时保留企业 id，之后每个模型、额度与对话请求都带 `X-Enterprise-Id` / `X-Tenant-Id`；个人号不会被误当成企业号。
-- **静默续期**：一次性 `refresh_token` 全程单飞，请求前、额度前、magpie 的 `auth.refresh` 共用同一把锁；刷新结果按合并语义返回，失败不误标账号。
-- **实时模型目录**：读账号自己的 `/v3/config`，按 `cli` agent 的列表给出模型、上下文、输出上限、思考档位、图片能力、倍率与折扣；读不到时退回内置快照，不会把列表清空。
-- **双协议自动分流**：国服 `claude-*` 走 `/v1/messages`（Anthropic Messages），其余走 `/v2/chat/completions`；国际服没有 Messages 路由，所有模型走 Chat。
-- **完整流式体验**：SSE 原样透传，reasoning、工具调用、`content_filter` 截断、空工具调用、工具结果后继续对话等社区已处理的情况全部保留。
-- **额度与路由**：套餐积分、赠送积分、每日切片、到期时间、企业额度各自成窗口；免费模型与免费窗口单独计算，不让 0 倍率模型把额度条算错。
-- **国服每日签到**：北京日每账号一次；已签到幂等，活动未开始 / 已结束 / 资格不符分别返回明确结果。
-- **国服限时补偿**：查询 `/billing/meter/compensation-status`，只有用户显式打开选项才在签到后领取一次；默认关闭，避免悄悄消耗一次性奖励。
-- **国服成长中心全自动**：签到那次在后台跑一轮成长中心 —— 任务列表里的可领项、首只 Buddy、猫猫旅行、连登补签与兑换、成长抽奖、新手礼包、活动补偿。每个动作按北京自然日幂等，重复触发只重新读一次列表；小程序族任务按 45 秒 + 0~10 秒抖动上报（连发会被上游回滚），上报后回读进度、达标才领。没有页面、没有按钮、不用在 magpie 里再开什么。
-- **错误分得清**：登录失效落 401，模型不可用落 404，账号受限 / 积分耗尽 / 频道拒绝都有专门提示与稳定 code；流式错误保留上游原文。
+</div>
 
 ---
 
-## 两个供应商
+> 非官方插件，与腾讯 / WorkBuddy 没有隶属或合作关系。
+> 私人仓库，请勿外传或公开分发。
 
-| Provider id | 显示名 | API | Messages | 签到 | 限时补偿 |
-|---|---|---|---|---|---|
-| `workbuddy` | 腾讯 WorkBuddy | `https://copilot.tencent.com/v2` | ✅ Claude 系 | ✅ | ✅ |
-| `workbuddy-ai` | 国际版 WorkBuddy AI | `https://www.workbuddy.ai/v2` | ❌ | ❌ | ❌ |
+把 [magpie](https://usemagpie.ai) 接到腾讯 WorkBuddy 国服（`copilot.tencent.com`）与国际版 WorkBuddy AI（`www.workbuddy.ai`）。一个插件包导出两个独立供应商：共享协议核心，各自拥有登录态、模型目录、额度与图标；保留 `magpie-community/plugins` WorkBuddy 0.2.20 的完整行为，并补上 scoped 双目录、国服限时补偿与成长中心（默认关闭）。
 
-在 agent 中用 `<provider>/<model>` 选择，例如 `workbuddy/glm-5.3`、`workbuddy-ai/gpt-5.5`。安装后以 `magpie plugin list` 和模型页显示的实时目录为准；静态表只用于未登录和接口失败时兜底。
+## 通道
 
----
+| Provider id | 显示名 | 端点 | API | Messages | 每日签到 | 限时补偿 |
+|---|---|---|---|---|---|---|
+| `workbuddy` | 腾讯 WorkBuddy | `https://copilot.tencent.com/v2` | Chat Completions | ✅ Claude 系 | ✅ | ✅ |
+| `workbuddy-ai` | 国际版 WorkBuddy AI | `https://www.workbuddy.ai/v2` | Chat Completions | ❌ | ❌ | ❌ |
 
-## 安装
+- 一个包，两个具名导出：`WorkBuddyAuthPlugin` 与 `WorkBuddyAIAuthPlugin`（`index.mjs`）。magpie 把每个导出当成独立插件实例，两组 `auth`、两组账号、两份模型目录与额度，不会串号；两个 provider 共用 WorkBuddy 官方应用图标。
+- 共享核心在 `src/workbuddy/runtime.mjs`；差异只在 `src/sites.mjs` 的站点适配表：provider id、端点、客户端指纹、登录平台、静态模型、Messages / 签到 / 补偿开关与图标。共享模块只接收 `site` 参数，不按 host 写分支。
+- 出站请求统一带 WorkBuddy 官方客户端指纹（`User-Agent: WorkBuddy/<app> ... CLI/<cli>`、`x-ide-version`、`x-agent-runtime` 等）；不使用 `magpie/<version>`、`node` 或默认 UA。
+- 国服 `claude-*` 模型走 Anthropic Messages 路由（`<endpoint>/v1`），其余模型走 Chat Completions（`<endpoint>/v2`）；国际版没有 Messages 路由，所有模型走 Chat。
+- 企业 / 团队账号登录时保留企业 id，之后每个模型、额度与对话请求都带 `X-Enterprise-Id` / `X-Tenant-Id`；个人号不会被误当成企业号。
+- 请求体兼容：`gzip`、默认思考档位、工具 schema 改写、system prompt 迁移、`content_filter` 截断、空工具调用、工具结果后继续对话等社区行为全部保留。
 
-已发布到 GitHub 与 npm：
+### 回显与 SSE
 
-```bash
-# 从 GitHub 安装（git 源）
-magpie plugin add github:MYCF711/magpie-workbuddy
+- 成功响应的 `model` 只重写**已知 / 等价回声**（请求 id、大小写差异、provider 前缀、站点显示名、共享显示名、登记假标签）；未知值与真实换模型原样透传，让 magpie 能识别 swapped。
+- `reasoning_content` ↔ `reasoning` 在 JSON message、SSE delta/message、`foldOpenAI` 与 `singleShotToSSE` 中双写。
+- SSE 按事件转换：跨 chunk 拼行，保留 LF/CRLF、空行、注释与未命中的多行 `data:`；多行 `data:` 按规范拼接，改写时输出单行；缺少 `data: [DONE]` 时补齐；收到 `[DONE]` 停读并取消上游；Anthropic Messages（native）流不补 `[DONE]`。
+- 首包超时默认 60 秒，流式空闲超时默认 120 秒（`WORKBUDDY_FIRST_PACKET_TIMEOUT_MS` / `WORKBUDDY_STREAM_IDLE_TIMEOUT_MS`）；超时返回 504 或流内错误帧并附中文 hint；客户端中止返回 499。
 
-# 从 npm 安装
-magpie plugin add magpie-workbuddy
-```
+### 错误、冷却与节流
 
-仓库：<https://github.com/MYCF711/magpie-workbuddy> · npm：<https://www.npmjs.com/package/magpie-workbuddy>
+- 429 解析并透传 `Retry-After`（秒或 HTTP 日期），按账号本地冷却（默认 60 秒，封顶 30 分钟，`WORKBUDDY_RATE_LIMIT_COOLDOWN_MS` / `WORKBUDDY_MAX_RATE_LIMIT_COOLDOWN_MS`）；冷却期内直接返回 429，不发上游。
+- 403 拆三类：风控（`risk_control`，指数退避 30 秒起、封顶 10 分钟、成功清零）、内容过滤（`content_filtered`）、权限不足（`permission_denied`）；通过 `X-WorkBuddy-Error-Kind` 响应头与中文 hint 区分，权限与内容不冷却。
+- 402 / 404 / 5xx / Timeout / Abort 给中文 hint；400 与已解释错误保持原行为与上游原文；错误码遵守 `ERROR-CODES.md` 词表。401 登录失效由 runtime 的 `signedOut` / `keyRefused` 处理并保留 `X-Magpie-Sign-In` 状态。
+- 错误消息、刷新失败原因、额度摘要、目录错误、成长中心与补偿日志经 `src/redact.mjs` 脱敏（Bearer/Basic、JWT、`sk`/`pk`/`ck` 等 key、token 字段、鉴权头、URL 查询参数）；普通文本与模型名不误伤。
+- 按账号请求闸（`src/request-gate.mjs`）：同账号请求起点最小间隔默认 100ms（`WORKBUDDY_MIN_INTERVAL_MS=0` 关闭），账号之间隔离；两区 `maxConcurrency` 为 4。
 
-安装后打开 **设置 → 供应商**，会看到两张独立的卡：
+### 调优与超时（环境变量）
 
-1. **腾讯 WorkBuddy**：扫码/浏览器登录，或导入桌面登录，或粘贴 API Key。
-2. **国际版 WorkBuddy AI**：独立登录，不会复用国服账号。
-
-⚠ 不要同时安装 `@magpie-community/opencode-workbuddy-auth`。两个包声明相同的 provider id，会争用模型列表与登录态。
-
-### 本地验证
-
-```bash
-npm test                 # Node 单元 / 契约测试
-npm run test:community   # 社区 318 条兼容回归（用 magpie 自带 Bun）
-node scripts/check.mjs   # 脚手架合规检查，必须 0 失败
-npm pack --dry-run       # 检查发布内容
-```
-
-`test:community` 会在临时 HOME 中运行，绝不读取本机真实登录态。
-
----
-
-## 选项
-
-| 选项 | 默认 | 作用 |
+| 环境变量 | 默认 | 作用 |
 |---|---|---|
-| 仅免费模型 / Free models only | 关 | 列表只留厂商声明免费的模型；其他请求在插件内返回 404，不发出、不消耗积分 |
-| 增强模型目录 / Extended model catalogue | 关 | 合并账号的 scoped 主目录（`/console/enterprises/personal/models`）与 `/v3/config`，两边 id 取并集；scoped 的模型元数据优先，config 补集并叠加促销 |
-| 签到后自动领取限时补偿 | 关 | 仅国服。每日签到成功后查询限时补偿，未领取则领取一次；一次性奖励，不是每日任务 |
-| 签到顺带跑成长中心 | 开 | 仅国服。每日签到成功后后台跑一轮成长中心（任务 / 旅行 / 连登 / 抽奖 / 礼包 / 补偿）；全部按北京自然日幂等。关掉则只签到 |
+| `WORKBUDDY_MIN_INTERVAL_MS` | `100` | 同账号请求起点的最小间隔（毫秒）；`0` 关闭节流 |
+| `WORKBUDDY_RATE_LIMIT_COOLDOWN_MS` | `60000` | 429 未给 `Retry-After` 时的冷却（毫秒） |
+| `WORKBUDDY_MAX_RATE_LIMIT_COOLDOWN_MS` | `1800000` | 429 冷却上限（30 分钟） |
+| `WORKBUDDY_RISK_COOLDOWN_MS` | `30000` | 403 风控冷却起点（毫秒），指数翻倍 |
+| `WORKBUDDY_MAX_RISK_COOLDOWN_MS` | `600000` | 403 风控冷却上限（10 分钟） |
+| `WORKBUDDY_FIRST_PACKET_TIMEOUT_MS` | `60000` | 等待上游响应首包的超时（毫秒，落 504） |
+| `WORKBUDDY_STREAM_IDLE_TIMEOUT_MS` | `120000` | 流式响应空闲超时（毫秒，发错误帧并补 `[DONE]`） |
+| `WORKBUDDY_CATALOG_TTL_MS` | `60000` | 模型目录成功缓存 TTL |
+| `WORKBUDDY_CATALOG_STALE_MS` | `300000` | 目录失败时 last-good 兜底窗口 |
 
-选项是 magpie 的布尔开关，切换后即时生效，不需要重启 host。
+## 模型目录
 
----
+登录后目录来自账号自己的 `/v3/config`（`cli` agent 列表），可覆盖上下文、输出上限、思考档位、图片能力、倍率与折扣；读不到时回退内置静态快照，不会把列表清空。打开「增强模型目录」时合并账号的 scoped 主目录（`/console/enterprises/personal/models`）与 `/v3/config`：两边 id 取并集，scoped 元数据优先，config 补集并叠加促销。
 
-## 登录与账号
+目录缓存见 `src/catalog-cache.mjs`：TTL 60 秒 + single-flight + last-good 5 分钟，**失败不缓存**；`FREE_ONLY` 路径禁用 stale，避免按旧价格放行付费模型；缓存键为账号身份的 SHA-256 前缀，不存明文凭据。`src/model-context.mjs` 读取坏 JSON 或缺失文件时不缓存失败，保留 last-good。
 
-- **浏览器登录**打开站点自己的登录页；登录完成后插件轮询 token 与 account，不经过第三方中转。
-- **桌面登录**只读取系统里 WorkBuddy 客户端的登录文件：macOS `~/Library/Application Support/CodeBuddyExtension/…`，Windows `%LOCALAPPDATA%\CodeBuddyExtension\…`，Linux `~/.local/share/CodeBuddyExtension/…`。5.6 以后加密的登录文件无法由外部解密，插件会提示使用浏览器登录。
-- **API Key** 只用于推理；用 key 登录时查不到积分余额，这是 WorkBuddy 自身客户端的限制，卡片不会伪造 0。
-- 同一账号重复登录是替换，不会生成重复卡片；不同账号按 `uid` 区分。
-- 企业账号在登录页选择团队后，插件保留企业 id；同一人的个人号与企业号会显示为两张卡。
+双区对照（2026-12-17 登录态观测；实时目录随账号与上游上下架变化，以 magpie 模型页为准）：
 
----
+| 区 | Provider id | 实时模型（12-17） | 静态兜底 | Messages | 每日签到 | 限时补偿 |
+|---|---|---|---|---|---|---|
+| 国服 | `workbuddy` | 21 | 15 | ✅ Claude 系 | ✅ | ✅ |
+| 国际服 | `workbuddy-ai` | 31 | 16 | ❌ | ❌ | ❌ |
 
-## 数据与隐私
+### 国服 `workbuddy` 实时目录（21）
 
-- 对话内容不落盘、不转发到第三方；`fetch` 只把请求交给模型自己的 api.url。
-- 登录凭据由 magpie 的账号存储管理；插件不复写 token 文件。
-- 桌面登录文件只读，不修改。
-- 测试夹具使用假 token / 假域名，不包含真实手机号、邮箱或本机路径。
+| 模型 id | 上下文 |
+|---|---:|
+| `fast-model` | 300,000 |
+| `balanced-model` | 300,000 |
+| `deep-model` | 300,000 |
+| `hy4std` | 960,000 |
+| `hy4flash` | 960,000 |
+| `hy4flash-free` | 960,000 |
+| `deepseek-v4.1-flash` | 1,000,000 |
+| `deepseek-v4-pro` | 1,000,000 |
+| `minimax-m4` | 1,000,000 |
+| `minimax-m4-highspeed` | 1,000,000 |
+| `minimax-m3.1-flash` | 1,000,000 |
+| `glm-5.4` | 1,000,000 |
+| `glm-5.3` | 1,000,000 |
+| `glm-5.3-flash` | 1,000,000 |
+| `glm-5.2` | 1,000,000 |
+| `space-bunny` | 1,000,000 |
+| `kimi-k3.1-pro` | 1,000,000 |
+| `kimi-k3-1` | 1,000,000 |
+| `kimi-k2.8-preview` | 1,000,000 |
+| `step-5` | 1,000,000 |
+| `mimo-v2.6-pro` | 1,000,000 |
 
----
+### 国际服 `workbuddy-ai` 实时目录（31）
 
-## 与社区插件的关系
+| 模型 id | 上下文 |
+|---|---:|
+| `auto` | 176,000 |
+| `max-model` | 272,000 |
+| `hy4std` | 960,000 |
+| `hy4flash` | 960,000 |
+| `hy4flash-free` | 960,000 |
+| `deepseek-v4.1-flash` | 1,000,000 |
+| `deepseek-v4.1-flash-sg` | 1,000,000 |
+| `gpt-6.3-astra` | 1,000,000 |
+| `gpt-6.2-astra` | 1,000,000 |
+| `gpt-6-astra` | 1,000,000 |
+| `gpt-6.2-sol` | 1,000,000 |
+| `gpt-6.1-sol` | 1,000,000 |
+| `gpt-6-sol` | 1,000,000 |
+| `gpt-6.1-terra` | 1,000,000 |
+| `gpt-6-luna` | 1,000,000 |
+| `gpt-5.6-sol` | 1,000,000 |
+| `gpt-5.6-terra` | 1,000,000 |
+| `gpt-5.6-luna` | 1,000,000 |
+| `grok-4.7` | 500,000 |
+| `gemini-3.8-flash` | 1,000,000 |
+| `gemini-4-hydrogen` | 1,000,000 |
+| `gemini-4-argon` | 1,000,000 |
+| `glm-5.4` | 1,000,000 |
+| `glm-5.3` | 1,000,000 |
+| `glm-5.3-flash` | 1,000,000 |
+| `kimi-k3.1-pro` | 1,000,000 |
+| `kimi-k3.1-pro-highspeed` | 1,000,000 |
+| `kimi-k3` | 1,000,000 |
+| `minimax-m4` | 1,000,000 |
+| `minimax-m3.1-flash` | 1,000,000 |
+| `step-5` | 1,000,000 |
 
-本项目的 WorkBuddy 协议核心来自 [`magpie-community/plugins · packages/workbuddy`](https://github.com/magpie-community/plugins/tree/main/packages/workbuddy)（MIT），并原样保留其 318 条回归测试作为兼容基线。Jet Hub 的 WorkBuddy 实现用于补充 scoped 双目录、限时补偿与认证超时等结论；客户端请求头仍采用社区 WorkBuddy 的指纹。完整功能对照、超越项和未接入项见 [docs/COMMUNITY-MATRIX.md](./docs/COMMUNITY-MATRIX.md)。
+### 静态兜底表（`src/sites.mjs`）
 
-共享与独立边界见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)，协议来源与版本见 [docs/SOURCES.md](./docs/SOURCES.md)。
+未登录或 `/v3/config` 读取失败时使用；实时目录可以上架 / 下架模型并覆盖上下文、思考档位与倍率。模型 id 保持不变（显示名由 magpie settings / `modelNames` 管）。
 
----
+- 国服 `workbuddy`（15）：`auto`、`hy4-preview-f`、`hy3`、`hy3-x`、`deepseek-v4.1-flash`、`glm-5.3`、`glm-5.3-flash`、`glm-5.2`、`glm-5.1`、`glm-5v-turbo`、`minimax-m3`、`kimi-k3-1`、`kimi-k2.7`、`kimi-k2.6`、`deepseek-v4-pro`。
+- 国际服 `workbuddy-ai`（16）：`default-model`、`fast-model`、`balanced-model`、`primary-model`、`deep-model`、`gpt-5.5`、`gpt-5.4`、`gpt-5.3-codex`、`gemini-3.1-pro`、`gemini-3.5-flash`、`glm-5.3`、`glm-5.2`、`hy3`、`kimi-k3`、`kimi-k2.6`、`minimax-m3`。
+
+### 2026-12-17 指纹核对
+
+- `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash` 在 2026-12-17 的模型实验室指纹（3489，3 样本）中判为 **DeepSeek V4.1 Flash 1214**；插件内模型 id 仍保持 `deepseek-v4.1-flash`，显示名由 settings 管。
+- `workbuddy-ai/deepseek-v4.1-flash-sg`（实时目录里的付费 / 同家族 id）当轮不在指纹名单，版本**待查**；`OFF_TAKEN` 仍把它与 `deepseek-v4.1-flash` 一起当作可关闭思考的同一家族。
+- 响应体里的 `model` 只按等价 / 已知回声规则处理，不把回声当版本证据；指纹结论只写进文档与注释，不改任何对外模型 id。
+
+## 登录与续期
+
+`magpie plugin login workbuddy` / `magpie plugin login workbuddy-ai` 提供三种方式：
+
+1. **浏览器登录**：打开站点自己的登录页，按桌面客户端的方式轮询 token 与 account，最多 5 分钟，不经过第三方中转。
+2. **桌面客户端登录态**：只读读取本机 WorkBuddy 客户端自己的登录文件，不修改；5.6 以后加密的登录文件无法由外部解密，会明确提示改用浏览器登录。
+3. **API Key**：在站点 `/profile/keys` 创建；插件按官方 CLI 的方式同时发送 `X-API-Key` 与 `Authorization: Bearer`。API Key 只用于推理，查不到积分余额（WorkBuddy 自身客户端的限制），卡片不会伪造 0。
+
+- 账号按 `uid` 区分，同一账号重复登录是替换，不会生成重复卡片；企业 / 团队账号在登录页选择团队后保留企业 id，同一人的个人号与企业号显示为两张卡。
+- **自动续期**：访问令牌到期前 60 秒内，请求前先刷新；到期前 5 分钟 magpie 调用 `auth.refresh`（`refreshLead: 300000`）。一次性 `refresh_token` 全程单飞：请求前、额度前与 `auth.refresh` 共用同一把锁，并发等待者合并成一次请求；刷新结果按合并语义返回，失败不误标账号。API Key 不续期。
+- 额度读取遇到 401 会尝试续期一次并重放；续期失败时保留登录状态并按上游提示报告原因。登录失效的 401 通过 `X-Magpie-Sign-In` 头通知宿主。
+
+## 额度
+
+- OAuth 账号（浏览器 / 桌面）读取 `/billing/meter/get-user-resource-summary` 与套餐明细：显示套餐积分 `Credits`、额外积分 `Extra credits`（set aside，仅展示不计入路由占比）、预付积分 `Prepaid credits`；带套餐周期 `resetsAt` 与最早到期批次 `runsOutAt` / `runsOut`，路由优先花即将到期的积分。
+- 企业账号的 summary 没有套餐时，读取 `/billing/meter/get-enterprise-user-usage` 企业 meter 并显示 `Credits` 窗口。
+- 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。各模型单独的免费窗口（国服实测窗口 / 国际服 `deepseek` 窗口）各自成卡。
+- API Key 登录：查不到积分，卡片写明 `credits unknown with an API key`，不伪造 0。
+- 读取失败保留登录态，不误标过期。
+
+## 签到与插件选项
+
+国服 `workbuddy` 有每日签到：北京日每账号一次；已签到幂等（`claimed` / `done`）；活动未开始 / 已结束 / 资格不符分别返回明确结果。API Key 账号不签到（上游客户端不支持）。国际服 `workbuddy-ai` 没有签到、成长中心与限时补偿，不向只在国内存在的端点发请求。
+
+所有额外动作开关默认关闭。关闭时只做每日签到；打开后按配置执行：
+
+| 选项 | 作用 | 默认 |
+|---|---|---|
+| `free_only` | 仅免费模型：只列出厂商声明免费的模型；其他模型的请求在插件内返回 404，不发上游、不消耗积分。只在夜间免费的模型按付费算 | 关 |
+| `extended_catalog` | 增强模型目录：合并 scoped 主目录（`/console/enterprises/personal/models`）与 `/v3/config`，两边 id 取并集；scoped 元数据优先，config 补集并叠加促销 | 关 |
+| `auto_compensation` | 仅国服。每日签到成功后查询限时补偿，未领取则领取一次；一次性奖励，不是每日任务 | 关 |
+| `growth_center` | 仅国服。每日签到成功后在后台跑一轮成长中心：任务列表可领项、首只 Buddy、猫猫旅行、连登补签与兑换、成长抽奖、新手礼包、活动补偿；按北京自然日幂等。选项声明 `default: false`，只有显式为 `true` 才运行 | 关 |
+
+- 成长中心默认关闭：没设置过时不启动；打开后抽奖、补签卡与兑换会消耗一次性权益；小程序族任务按 45 秒 + 0~10 秒抖动上报，上报后回读进度、达标才领；领奖扫尾覆盖未适配的新任务码。
+- 邀请码模块（`src/invite.mjs`）未接入登录或签到；`src/rotation-captcha.mjs` 与 `src/vision-clock.mjs` 仅为模板遗留的通用工具模块，登录与签到路径都不引用它们，不代解验证码。
+- 用户隐私：对话内容不落盘、不转发到第三方；登录凭据由 magpie 账号库管理，桌面登录文件只读；测试夹具只用假 token / 假域名。
+
+## 安装与测试
+
+```bash
+magpie plugin add github:magpie-provider-Zey/magpie-workbuddy
+magpie plugin login workbuddy
+magpie plugin login workbuddy-ai
+```
+
+仓库是私有的，本机 git 需要具备对应 GitHub 授权，例如先执行 `gh auth login`。
+
+安装后打开 **设置 → 供应商**，会看到两张独立的卡：**腾讯 WorkBuddy** 与 **国际版 WorkBuddy AI**。不要同时安装 `@magpie-community/opencode-workbuddy-auth`，两个包声明相同的 provider id，会争用模型列表与登录态。
+
+```bash
+npm test                            # Node 单元 / 契约测试：240 条
+npm run test:community              # 社区兼容回归：318 条（bun:test）
+node scripts/check.mjs              # 脚手架合规检查：46 项
+node scripts/check-error-codes.mjs .   # 错误出口词表检查
+node scripts/check-ua.mjs .         # 出站 UA 指纹检查
+npm run doctor                      # 只读体检：58 项（不发网络、不打印凭据）
+npm run probe                       # 只读探活计划；加 --run 才发 GET /v1/models（经 3426 shim，拒绝 3425）
+npm run test:all                    # 依次运行 Node 240 + 社区 318
+```
+
+- `test:community` 在临时 HOME 中运行，不读取本机真实登录态；需要 Bun（magpie 自带的 Bun 在 `~/.cache/magpie/bun/<version>/`，也可用 `BUN=<path>` 指定）。
+- `scripts/test-node.mjs` 单独跑 Node 240 条（`tests/*.test.mjs`，排除 `tests/community/`）；社区 318 条来自 `magpie-community/plugins · packages/workbuddy` 0.2.20，合计 558 条通过。
+- `npm run check:ua` 与 `npm run check:errors` 为对应检查的别名。
+- CI 在 `.github/workflows/test.yml`：语法检查、`node scripts/check.mjs`、`npm test`（240），以及用 Bun 跑 `npm run test:community`（318）。
+
+## 目录结构
+
+```text
+index.mjs                    双区入口：WorkBuddyAuthPlugin / WorkBuddyAIAuthPlugin
+src/sites.mjs                站点适配表：端点、客户端指纹、静态模型、Messages / 签到 / 补偿开关、指纹注释
+src/workbuddy/runtime.mjs    共享协议核心：登录 / 续期、目录、Chat/Messages 转发、额度、签到、错误与冷却接线
+src/workbuddy/growth.mjs     成长中心一轮执行（默认关闭，显式开启才跑）
+src/workbuddy/events.mjs     成长中心事件形状与任务判据
+src/workbuddy/bonus.mjs      限时补偿协议（查询 / 领取）
+src/echo-model.mjs           成功响应 model 回声规则与 reasoning 双写（JSON / SSE 共用）
+src/sse-stream.mjs           事件级 SSE 转换、CRLF/空行/多行 data 保留、[DONE] 补齐 / 停读、首包 / 空闲超时
+src/errors.mjs               错误分类（429 / 403 三类 / 402 / 404 / 5xx / Timeout / Abort）、中文 hint、Retry-After
+src/redact.mjs               错误 / 日志 / 响应摘要凭据脱敏
+src/request-gate.mjs         按账号请求节流、429 冷却与 403 风控指数退避
+src/catalog-cache.mjs        模型目录 TTL + single-flight + last-good（失败不缓存）
+src/model-context.mjs        从 magpie 模型库查上下文（TTL + last-good，读失败不缓存）
+src/workbuddy-icon.mjs       WorkBuddy 官方应用图标 data URI 与来源说明
+src/openai-sse.mjs           模板带入的 OpenAI SSE 解析 / 折叠原语（foldOpenAI 双写 reasoning）
+src/chat.mjs                 模板带入的单发转 SSE 原语（singleShotToSSE 双写 reasoning）
+src/api.mjs / src/models.mjs / src/quota.mjs / src/context.mjs  模板带入的通用请求、模型与额度辅助
+src/account-name.mjs / src/request-rewrite.mjs / src/tool-schema.mjs  账号名、请求改写与工具 schema 工具
+src/refresh-lock.mjs / src/usage-cache.mjs / src/store.mjs  刷新单飞、额度缓存、可删缓存
+src/oauth-pkce.mjs / src/browser-login.mjs / src/desktop-import.mjs / src/local-browser.mjs  通用登录辅助
+src/invite.mjs / src/rotation-captcha.mjs / src/vision-clock.mjs / src/tempmail-client.mjs  模板遗留通用模块（未接入双区登录或签到）
+scripts/doctor.mjs           只读体检（58 项；不发网络、不打印凭据）
+scripts/probe-live.mjs       只读探活（默认打印计划；--run 只发 GET /v1/models，经 3426，拒绝直连 3425）
+docs/ARCHITECTURE.md         共享核心与双区适配器边界
+docs/COMMUNITY-MATRIX.md     与 magpie-community/plugins 的功能对照（兼容 / 超越 / 未接入）
+docs/SOURCES.md              协议来源与版本
+tests/                       Node 单元 / 契约测试（240 条）
+tests/community/             社区 WorkBuddy 0.2.20 兼容回归（318 条，bun:test）
+assets/icon.png              WorkBuddy 官方应用图标（README 展示）
+.github/workflows/test.yml   CI：语法检查、check.mjs、Node 测试、社区回归（Bun）
+```
+
+- 协议核心来自 [`magpie-community/plugins · packages/workbuddy`](https://github.com/magpie-community/plugins/tree/main/packages/workbuddy)（MIT）0.2.20；318 条回归测试作为兼容基线保留（2026-12-17 本地打磨只把 `tests/community/filtered.test.mjs` 一条「成功流逐字节相等」断言适配为逐帧字段比对并显式断言 `reasoning` 双写，其余 317 条原样）。
+- Jet Hub 的 WorkBuddy 实现用于补充 scoped 双目录、限时补偿与认证超时等结论；客户端请求头仍采用社区 WorkBuddy 的指纹。完整功能对照、超越项与未接入项见 [docs/COMMUNITY-MATRIX.md](./docs/COMMUNITY-MATRIX.md)；共享与独立边界见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)；协议来源与版本见 [docs/SOURCES.md](./docs/SOURCES.md)。
 
 ## 已知限制
 
-- 没有在本环境用真实 WorkBuddy 账号做在线端到端测试；离线契约、社区回归和打包均已验证。上游接口变更时以实际返回为准。
-- WorkBuddy AI 没有 Claude Messages 路由，也没有签到；这不是插件遗漏。
+- 没有在本环境用真实 WorkBuddy 账号做在线端到端测试；离线契约、社区回归与打包已验证。上游接口变更时以实际返回为准。
+- 国际服 `workbuddy-ai` 没有 Claude Messages 路由，也没有签到、成长中心与限时补偿；这不是插件遗漏。
 - API Key 的额度不可查询；桌面登录 5.6+ 的加密登录态不可导入。
-- 限时补偿是一次性活动，活动结束后接口会返回未开始 / 已结束，插件不会重试轰炸。
-- 国服签到与补偿受上游活动规则约束；插件只如实报告，不绕过风控。
+- 实时目录 21 / 31 条为 2026-12-17 登录态观测，随账号与上游上下架变化；静态兜底表 15 / 16 条只在未登录或接口失败时生效。`docs/COMMUNITY-MATRIX.md` 中的 Node 测试条数写于早期轮次（173 条），当前为 240 条。
+- 2026-12-17 指纹只覆盖 `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash`（判 1214）；`workbuddy-ai/deepseek-v4.1-flash-sg` 当轮不在指纹名单，仍**待查**，未做版本确认。
+- 新增的 429 冷却、403 三类、首包 / 空闲超时、请求节流与目录 last-good 都用离线夹具验证；真实上游的长流超时、HTTP 日期形式的 `Retry-After`、目录抖动恢复与 1 天真实冷却尚未在真机触发。
+- 成长中心默认关闭；开启后的抽奖、补签卡、兑换与礼包按上游北京自然日幂等规则执行，真实账号收益未在本轮复测。
+- 限时补偿是一次性活动，活动结束后接口返回未开始 / 已结束，插件不会重试轰炸；国服签到与补偿受上游活动规则约束，插件只如实报告，不绕过风控。
+- `rotation-captcha.mjs` / `vision-clock.mjs` 作为通用工具保留但没有接入本插件登录或签到；本插件不自动解验证码。
 
----
+## 许可与来源
 
-## 许可
-
-MIT。见 [LICENSE](./LICENSE) 与 [NOTICE.md](./NOTICE.md)。
+MIT，见 [LICENSE](./LICENSE)；修改与参考来源见 [NOTICE.md](./NOTICE.md)；变更记录见 [CHANGELOG.md](./CHANGELOG.md)。

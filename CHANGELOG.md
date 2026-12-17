@@ -1,7 +1,35 @@
-# 更新记录
+# CHANGELOG
 
-> 每个版本一节，**一条一行**，说用户能感知的变化。
-> 格式与规矩见 [UPDATING.md](./UPDATING.md)。
+## 0.1.8-local.20261217-r4 — 2026-12-17 文档统一（bohr 风格）
+
+改了什么：
+
+- README 按 bohr 风格重写：居中图标头、徽章、双区通道表、双区实时模型目录（`workbuddy` 21 条 / `workbuddy-ai` 31 条）与静态兜底（15 / 16 条）、登录与续期、额度、签到与插件选项（默认安全）、环境变量、安装与测试、目录结构、已知限制与许可来源；保留 `docs/COMMUNITY-MATRIX.md`、`docs/ARCHITECTURE.md`、`docs/SOURCES.md` 引用。
+- NOTICE 按 bohr 风格重写：合并基线与本地打磨记录、第三方来源与官方图标说明；去掉本机路径；补第四轮文档统一说明。
+- CHANGELOG 改用 bohr 风格标题并新增本节；历史版本条目保留。
+- 新增 `assets/icon.png`（由 `src/workbuddy-icon.mjs` 内嵌图标解码，256×256，sha256 `f101c1e7…85758`）、`.gitattributes`（LF + PNG 二进制）与 `.github/workflows/test.yml`（语法检查、`scripts/check.mjs`、`npm test`、社区回归需 Bun 并自动安装）。
+- `package.json` 元数据：`repository` / `homepage` / `bugs` 指向 `https://github.com/magpie-provider-Zey/magpie-workbuddy`，补 `author`，`files` 加入 `assets`；版本、模型 id、`magpie` 元数据与脚本不变。
+- 不改插件代码与测试语义；不改已安装插件目录；不改补丁集；不执行 git commit/push。
+
+怎么验证：
+
+- `node scripts/test-node.mjs`：240 通过 / 0 失败，exit 0。
+- `node scripts/test-community.mjs`：318 通过 / 0 失败，exit 0。
+- `node scripts/check.mjs`：46/46 通过，exit 0；`node scripts/check-error-codes.mjs .` 0 失败；`node scripts/check-ua.mjs .` 0 失败；`node scripts/doctor.mjs`：58/58 通过。
+- 文档检查：README / NOTICE / CHANGELOG 相对链接可达，`doctor` 所需的指纹说明仍在，无真实凭据、账号或本机路径。
+
+## 0.1.8-local — 2026-12-17
+
+**第三轮本地打磨（对齐 marvis / bohr 标杆；模型 id 与显示名不改，显示名归 settings 管）**
+
+- **回显与 SSE**：新增 `src/echo-model.mjs` 与 `src/sse-stream.mjs`。成功响应的 `model` 只重写已知/等价回声（请求 id、大小写差异、provider 前缀、站点显示名、登记假标签），未知与其他真实模型透传；SSE 事件级转换跨 chunk 保留 LF/CRLF、空行、注释与多行 `data:`，缺 `data: [DONE]` 时补齐，收到 `[DONE]` 停读并取消上游；`reasoning_content` ↔ `reasoning` 在 JSON 与流式 delta/message 中双写；`openai-sse.mjs` 的 `foldOpenAI` 与 `chat.mjs` 的 `singleShotToSSE` 同步双写。
+- **超时与韧性**：loader 增加首包超时（默认 60 秒，`WORKBUDDY_FIRST_PACKET_TIMEOUT_MS`）与流式空闲超时（默认 120 秒，`WORKBUDDY_STREAM_IDLE_TIMEOUT_MS`）；超时返回 504 / 流内错误帧并附中文 hint，客户端中止返回 499。
+- **错误与脱敏**：新增 `src/redact.mjs` 与 `src/errors.mjs`；429 解析并透传 `Retry-After`（秒或 HTTP 日期）并按账号本地冷却；403 拆风控 / 内容过滤 / 权限三类（`X-WorkBuddy-Error-Kind` header + 中文 hint）；402 / 404 / 5xx / Timeout / Abort 给中文 hint；错误消息、刷新失败、额度摘要与成长日志全部经 `redactText` 脱敏；新增 `src/request-gate.mjs` 按账号节流（默认 100ms，可设 0 关闭）与风控指数退避。
+- **目录与缓存**：新增 `src/catalog-cache.mjs`（TTL 60s + single-flight + last-good 5 分钟，失败不缓存）；`provider.models` 在非「仅免费模型」下失败回退 last-good，`FREE_ONLY` 路径禁用 stale 防止按旧价格放行付费模型；`model-context.mjs` 读坏 JSON/缺文件不再把空索引缓存 10 分钟，保留 last-good。缓存键改为账号身份 SHA-256 前缀，不存明文 API key。
+- **安全默认**：成长中心（抽奖/补签/兑换/礼包）改为默认关闭，仅在选项显式为 true 时启动；限时补偿继续默认关闭；邀请码模块未接入登录；`rotation-captcha.mjs` / `vision-clock.mjs` 未接入任何登录/签到路径，不代解验证码；两区 `maxConcurrency` 保持 4。
+- **指纹与文档**：按 2026-12-17 指纹核对记录——`workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash` 判 1214，`workbuddy-ai/deepseek-v4.1-flash-sg` 待查；只在 `src/sites.mjs` 注释与 README 记录，模型 id 未改。README 补双区静态模型表、文件对照、选项/环境变量、测试命令与已知限制；NOTICE 记录本轮来源与改动；新增 `scripts/doctor.mjs`、`scripts/probe-live.mjs`（经 3426，只读）。
+- **测试**：Node 测试 183 → 240 条全部通过（新增 `tests/redact.test.mjs`、`errors.test.mjs`、`echo-sse.test.mjs`、`request-gate.test.mjs`、`catalog-cache.test.mjs`、`security-defaults.test.mjs`、`doctor.test.mjs`）；社区兼容回归 318 条全部通过（`filtered.test.mjs` 一条成功流逐字节断言适配新增 `reasoning` 字段，其余 317 条原样）。
+- **未验证**：未重启网关、未 `magpie plugin off/on`、未发真实上游请求；真实长流超时、HTTP 日期 `Retry-After`、目录抖动恢复与成长中心真实收益未在真机触发。
 
 ## 0.1.8 — 2026-11-04
 

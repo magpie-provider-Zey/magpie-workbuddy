@@ -85,7 +85,27 @@ test("the filter's text in the chunk that ends content_filter is taken out", asy
 
 test("the same words as an answer that ends stop go through whole", async () => {
   const upstream = chunk({ reasoning_content: "hm" }) + chunk({ content: "Sorry" }) + chunk({ content: ", I can't respond to this question." }) + chunk({}, "stop") + "data: [DONE]\n\n"
-  expect(await through(upstream)).toBe(upstream)
+  const out = await through(upstream)
+  // reasoning_content 现在会双写 reasoning（成功响应规范化），其余帧内容与原流一致
+  const frames = out.split("\n\n").filter(Boolean)
+  const expected = upstream.split("\n\n").filter(Boolean)
+  expect(frames.length).toBe(expected.length)
+  for (let i = 0; i < expected.length; i++) {
+    if (expected[i] === "data: [DONE]") {
+      expect(frames[i]).toBe(expected[i])
+      continue
+    }
+    const gotFrame = JSON.parse(frames[i].slice(6))
+    const wantFrame = JSON.parse(expected[i].slice(6))
+    const wantDelta = wantFrame.choices[0].delta
+    if (typeof wantDelta.reasoning_content === "string") {
+      expect(gotFrame.choices[0].delta.reasoning_content).toBe(wantDelta.reasoning_content)
+      expect(gotFrame.choices[0].delta.reasoning).toBe(wantDelta.reasoning_content)
+      delete gotFrame.choices[0].delta.reasoning
+    }
+    expect(gotFrame).toEqual(wantFrame)
+  }
+  expect(out).toContain('"content":"Sorry"')
 })
 
 test("a reply that only begins like it goes through as it came", async () => {
