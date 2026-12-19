@@ -10,7 +10,7 @@ import { WorkBuddyAuthPlugin } from "./index.mjs"
 const said = "Sorry, I can't respond to this question."
 
 const chunk = (delta, finish = null, usage) =>
-  `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: "deepseek-v4.1-flash", choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`
+  `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: "deepseek-v4.1-flash-1214", choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`
 
 const zero = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
 
@@ -37,7 +37,7 @@ async function through(upstream, cuts) {
     const loader = await hooks.auth.loader(async () => ({ type: "oauth", access: "access", uid: "uid", expires: Date.now() + 3600_000 }))
     const res = await loader.fetch("https://copilot.tencent.com/v2/chat/completions", {
       method: "POST",
-      body: JSON.stringify({ model: "deepseek-v4.1-flash", stream: true, reasoning_effort: "high", messages: [{ role: "user", content: "hi" }] }),
+      body: JSON.stringify({ model: "deepseek-v4.1-flash-1214", stream: true, reasoning_effort: "high", messages: [{ role: "user", content: "hi" }] }),
     })
     expect(res.status).toBe(200)
     return await res.text()

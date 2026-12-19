@@ -1,8 +1,10 @@
-// tests/model-id-alias.test.mjs —— 2026-12-17 公开模型 id 清理
+// tests/model-id-alias.test.mjs —— 2026-12-17 / 2026-12-19 公开模型 id 清理
 //
-// workbuddy-ai 的 deepseek-v4.1-flash-sg 对外公开成 deepseek-v4.1-flash-1214-sg
-// （显示名 "DeepSeek V4.1 Flash 1214 (SG)"），上游请求仍发 deepseek-v4.1-flash-sg，
-// 旧 id 继续作请求别名但不列在模型表里；国服与两区的 deepseek-v4.1-flash 保持原样。
+// 2026-12-17：workbuddy-ai 的 deepseek-v4.1-flash-sg 对外公开成 deepseek-v4.1-flash-1214-sg
+// （显示名 "DeepSeek V4.1 Flash 1214 (SG)"），上游请求仍发 deepseek-v4.1-flash-sg。
+// 2026-12-19：两区的 deepseek-v4.1-flash 按版本对齐红线对外公开成
+// deepseek-v4.1-flash-1214（显示名 "DeepSeek V4.1 Flash 1214"），api.id 仍上游 id。
+// 旧 id 继续作请求别名但不列在模型表里。
 import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
@@ -14,6 +16,8 @@ import { WorkBuddyAuthPlugin, WorkBuddyAIAuthPlugin } from "../index.mjs"
 import { unz } from "./community/testdata/unz.mjs"
 
 const KEY = "ck_test0000000000abcdefgh"
+const AI_1214 = "deepseek-v4.1-flash-1214"
+const AI_1214_NAME = "DeepSeek V4.1 Flash 1214"
 const NEW_ID = "deepseek-v4.1-flash-1214-sg"
 const OLD_ID = "deepseek-v4.1-flash-sg"
 const NEW_NAME = "DeepSeek V4.1 Flash 1214 (SG)"
@@ -61,8 +65,21 @@ function withFetch(handler) {
   }
 }
 
-test("映射按 provider 区分：只有 workbuddy-ai 映射 -sg，国服 modelIds 为空", () => {
-  assert.deepEqual(SITES.workbuddy.modelIds, {})
+test("映射：两区 deepseek-v4.1-flash → 1214；workbuddy-ai 另映射 -sg → 1214-sg", () => {
+  for (const site of [SITES.workbuddy, SITES["workbuddy-ai"]]) {
+    const spec = site.modelIds["deepseek-v4.1-flash"]
+    assert.equal(spec.id, AI_1214)
+    assert.equal(spec.apiId, "deepseek-v4.1-flash")
+    assert.equal(spec.name, AI_1214_NAME)
+    assert.equal(spec.name.toLowerCase().replace(/[^a-z0-9]/g, ""), spec.id.toLowerCase().replace(/[^a-z0-9]/g, ""))
+    assert.equal(publicModelOf(site, AI_1214), spec)
+    assert.equal(publicModelOf(site, "deepseek-v4.1-flash"), spec)
+    assert.equal(publicModelOf(site, `${site.id}/deepseek-v4.1-flash`), spec)
+    assert.equal(canonicalModelIdOf(site, "deepseek-v4.1-flash"), AI_1214)
+    assert.equal(canonicalModelIdOf(site, AI_1214), AI_1214)
+    assert.equal(upstreamModelIdOf(site, AI_1214), "deepseek-v4.1-flash")
+    assert.equal(upstreamModelIdOf(site, "deepseek-v4.1-flash"), "deepseek-v4.1-flash")
+  }
   const spec = SITES["workbuddy-ai"].modelIds[OLD_ID]
   assert.equal(spec.id, NEW_ID)
   assert.equal(spec.apiId, OLD_ID)
@@ -77,7 +94,6 @@ test("映射按 provider 区分：只有 workbuddy-ai 映射 -sg，国服 modelI
   assert.equal(canonicalModelIdOf(SITES.workbuddy, OLD_ID), OLD_ID)
   assert.equal(upstreamModelIdOf(SITES["workbuddy-ai"], NEW_ID), OLD_ID)
   assert.equal(upstreamModelIdOf(SITES["workbuddy-ai"], OLD_ID), OLD_ID)
-  assert.equal(upstreamModelIdOf(SITES["workbuddy-ai"], "deepseek-v4.1-flash"), "deepseek-v4.1-flash")
   assert.equal(upstreamModelIdOf(SITES.workbuddy, OLD_ID), OLD_ID)
 })
 
@@ -98,11 +114,14 @@ test("workbuddy-ai 实时目录：公开 id + 选定显示名 + apiId，能力/�
     assert.deepEqual(m.efforts, ["none", "low", "high", "max"])
     assert.equal(m.effort, "high")
     assert.equal(byId[OLD_ID], undefined, "旧 id 不应再列在模型表里")
-    // 两区 deepseek-v4.1-flash 保持原样
-    assert.equal(byId["deepseek-v4.1-flash"].name, "Deepseek-V4.1-Flash")
-    assert.equal(byId["deepseek-v4.1-flash"].apiId, undefined)
-    assert.equal(byId["deepseek-v4.1-flash"].rate, 0)
-    assert.equal(byId["deepseek-v4.1-flash"].free, true)
+    // 两区 deepseek-v4.1-flash 已按 1214 公开
+    assert.equal(byId["deepseek-v4.1-flash"], undefined)
+    const free = byId[AI_1214]
+    assert.ok(free, "deepseek-v4.1-flash 应以公开 id 列出")
+    assert.equal(free.name, AI_1214_NAME)
+    assert.equal(free.apiId, "deepseek-v4.1-flash")
+    assert.equal(free.rate, 0)
+    assert.equal(free.free, true)
     // 显示名规则：每个模型的显示名包含 id 的字母数字串，且同供应商无重名
     const alnum = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
     for (const model of list) assert.ok(alnum(model.name).includes(alnum(model.id)), `${model.id} / ${model.name}`)
@@ -113,12 +132,21 @@ test("workbuddy-ai 实时目录：公开 id + 选定显示名 + apiId，能力/�
   }
 })
 
-test("国服实时目录同名配置不映射：-sg 仍按上游 id 列出，名称与元数据照旧", async () => {
+test("国服实时目录：deepseek-v4.1-flash 映射 1214，-sg 未映射仍按上游 id 列出", async () => {
   const restore = withFetch(async () => new Response(JSON.stringify(liveConfig)))
   try {
     const cn = await _internal.liveModels(SITES.workbuddy, { access: "a", uid: "u" })
     const byId = Object.fromEntries(cn.map((m) => [m.id, m]))
-    assert.ok(byId[OLD_ID], "国服保持原 id")
+    assert.equal(byId["deepseek-v4.1-flash"], undefined, "旧 id 别名不列出")
+    const free = byId[AI_1214]
+    assert.ok(free, "国服映射成公开 1214 id")
+    assert.equal(free.name, AI_1214_NAME)
+    assert.equal(free.apiId, "deepseek-v4.1-flash")
+    assert.equal(free.rate, 0)
+    assert.equal(free.free, true)
+    assert.equal(free.context, 1000000)
+    assert.deepEqual(free.efforts, ["none", "low", "high", "max"])
+    assert.ok(byId[OLD_ID], "国服 -sg 未映射，保持原 id")
     assert.equal(byId[NEW_ID], undefined)
     assert.equal(byId[OLD_ID].apiId, undefined)
     assert.equal(byId[OLD_ID].name, "Deepseek-V4.1-Flash SG")
@@ -193,13 +221,13 @@ test("configModels 按 provider 映射（静态表若列出上游 id）", () => 
   assert.equal(cn[OLD_ID].apiId, undefined)
 })
 
-test("loader 出站：AI 公开 id 与旧 id 都发上游 deepseek-v4.1-flash-sg；国服原样", async () => {
+test("loader 出站：两区公开 id 与旧 id 都发上游 raw id，回声写回公开 id", async () => {
   const sent = []
   const restore = withFetch(async (url, init) => {
     if (String(url).endsWith("/v3/config")) return new Response(JSON.stringify(liveConfig))
     const body = JSON.parse(unz(init.body))
     sent.push(body)
-    return new Response(JSON.stringify({ model: OLD_ID, choices: [{ message: { role: "assistant", content: "hi" } }] }), {
+    return new Response(JSON.stringify({ model: "deepseek-v4.1-flash", choices: [{ message: { role: "assistant", content: "hi" } }] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     })
@@ -229,17 +257,29 @@ test("loader 出站：AI 公开 id 与旧 id 都发上游 deepseek-v4.1-flash-sg
     assert.equal(byAlias.body.reasoning_effort, "high", "旧 id 别名也走默认 effort")
     assert.equal(byAlias.json.model, NEW_ID, "magpie 传 api.id（旧 id）给 loader 时回声也写回公开 id")
 
-    // 另一真实模型：上游若回 -sg，响应 model 统一写回请求的公开 id，不泄漏 raw id
+    // deepseek-v4.1-flash 已按 1214 公开：公开 id / 旧 id 别名都发上游 raw id，回声写回公开 id
+    const freeByPublic = await ask(aiOpts, aiUrl, AI_1214)
+    assert.equal(freeByPublic.status, 200)
+    assert.equal(freeByPublic.body.model, "deepseek-v4.1-flash", "上游收到真实 id")
+    assert.equal(freeByPublic.body.reasoning_effort, "high", "公开 id 走默认 effort")
+    assert.equal(freeByPublic.json.model, AI_1214, "上游回声收敛回请求的公开 id")
+
     const other = await ask(aiOpts, aiUrl, "deepseek-v4.1-flash")
     assert.equal(other.body.model, "deepseek-v4.1-flash")
-    assert.equal(other.json.model, "deepseek-v4.1-flash", "回声统一写回请求的公开 id，不泄漏上游 raw id")
+    assert.equal(other.json.model, AI_1214, "回声统一写回请求的公开 id，不泄漏上游 raw id")
 
     const cn = await WorkBuddyAuthPlugin({ client: {} })
     const cnOpts = await cn.auth.loader(async () => ({ type: "api", key: KEY }))
     const cnUrl = "https://copilot.tencent.com/v2/chat/completions"
     const cnRes = await ask(cnOpts, cnUrl, OLD_ID)
-    assert.equal(cnRes.body.model, OLD_ID, "国服没有映射，原样出站")
+    assert.equal(cnRes.body.model, OLD_ID, "国服 -sg 没有映射，原样出站")
     assert.equal(cnRes.json.model, OLD_ID)
+    const cnFree = await ask(cnOpts, cnUrl, AI_1214)
+    assert.equal(cnFree.body.model, "deepseek-v4.1-flash", "国服公开 id 出站换回上游 raw id")
+    assert.equal(cnFree.json.model, AI_1214, "国服回声写回公开 id")
+    const cnAlias = await ask(cnOpts, cnUrl, "deepseek-v4.1-flash")
+    assert.equal(cnAlias.body.model, "deepseek-v4.1-flash", "国服旧 id 别名仍可用")
+    assert.equal(cnAlias.json.model, AI_1214, "国服旧 id 别名回声也写回公开 id")
   } finally {
     restore()
   }
@@ -294,19 +334,27 @@ test("回声规则与显示名标签：统一写回请求的公开 id；显示�
   // 请求是旧 id 时同样归一到公开 id；响应已经是公开 id 则不用改
   assert.equal(servedEchoModelFor(NEW_ID, OLD_ID, { site: ai }), null)
   assert.equal(servedEchoModelFor(NEW_ID, NEW_ID, { site: ai }), null)
-  assert.equal(servedEchoModelFor(OLD_ID, "deepseek-v4.1-flash", { site: ai }), "deepseek-v4.1-flash")
+  assert.equal(servedEchoModelFor(OLD_ID, "deepseek-v4.1-flash", { site: ai }), AI_1214)
+  // 国服同一套 1214 映射
+  assert.equal(servedEchoModelFor(AI_1214, AI_1214, { site: cn }), null)
+  assert.equal(servedEchoModelFor("deepseek-v4.1-flash", AI_1214, { site: cn }), AI_1214)
+  assert.equal(servedEchoModelFor("Deepseek-V4.1-Flash", "deepseek-v4.1-flash", { site: cn }), AI_1214)
+  assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "deepseek-v4.1-flash", { site: cn }), AI_1214)
   // 未映射且带 provider 前缀的 id：canonical/upstream 都剥掉前缀
   assert.equal(canonicalModelIdOf(cn, "workbuddy/glm-5.3"), "glm-5.3")
-  assert.equal(canonicalModelIdOf(ai, "workbuddy-ai/deepseek-v4.1-flash"), "deepseek-v4.1-flash")
+  assert.equal(canonicalModelIdOf(ai, "workbuddy-ai/deepseek-v4.1-flash"), AI_1214)
   assert.equal(upstreamModelIdOf(ai, "workbuddy-ai/deepseek-v4.1-flash"), "deepseek-v4.1-flash")
   assert.equal(upstreamModelIdOf(cn, "workbuddy/glm-5.3"), "glm-5.3")
-  assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "workbuddy-ai/deepseek-v4.1-flash", { site: ai }), null)
+  assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "workbuddy-ai/deepseek-v4.1-flash", { site: ai }), AI_1214)
 
   const aiLabels = knownEchoLabelsOf(ai)
   assert.equal(aiLabels["deepseek-v4.1-flash (sg)"], NEW_ID)
   assert.equal(aiLabels["deepseek v4.1 flash 1214 (sg)"], NEW_ID)
+  assert.equal(aiLabels["deepseek-v4.1-flash"], AI_1214)
+  assert.equal(aiLabels["deepseek v4.1 flash 1214"], AI_1214)
   const cnLabels = knownEchoLabelsOf(cn)
   assert.equal(cnLabels["deepseek-v4.1-flash (sg)"], OLD_ID)
+  assert.equal(cnLabels["deepseek-v4.1-flash"], AI_1214)
 
   const payload = { model: OLD_ID, choices: [{ message: { content: "ok" } }] }
   assert.equal(rewritePayload(payload, NEW_ID, { site: ai }), true)
@@ -317,6 +365,7 @@ test("回声规则与显示名标签：统一写回请求的公开 id；显示�
 })
 
 test("OFF_TAKEN / 窗口表 / withDefaultEffort 同步新 id", () => {
+  assert.equal(_internal.OFF_TAKEN.has(AI_1214), true)
   assert.equal(_internal.OFF_TAKEN.has(NEW_ID), true)
   assert.equal(_internal.OFF_TAKEN.has(OLD_ID), true)
   assert.equal(_internal.OFF_TAKEN.has("deepseek-v4.1-flash"), true)
@@ -324,16 +373,22 @@ test("OFF_TAKEN / 窗口表 / withDefaultEffort 同步新 id", () => {
   assert.equal(_internal.FREE_WINDOW_AI.model, "deepseek-v4.1-flash")
   assert.deepEqual([_internal.FREE_WINDOW_AI.model, ..._internal.FREE_WINDOW_AI.aliases], [
     "deepseek-v4.1-flash",
+    AI_1214,
     NEW_ID,
     OLD_ID,
   ])
-  // 国服限量表保持原样（国服 id 未改）
-  assert.deepEqual(_internal.CN_ESTIMATED_WINDOWS[0].aliases, [OLD_ID])
+  assert.deepEqual(_internal.CN_ESTIMATED_WINDOWS[0].aliases, [AI_1214, OLD_ID])
 
   const list = [{ id: NEW_ID, apiId: OLD_ID, effort: "high" }]
   for (const model of [NEW_ID, OLD_ID]) {
     const chat = { model, messages: [] }
     assert.equal(_internal.withDefaultEffort(chat, list), true)
+    assert.equal(chat.reasoning_effort, "high")
+  }
+  const freeList = [{ id: AI_1214, apiId: "deepseek-v4.1-flash", effort: "high" }]
+  for (const model of [AI_1214, "deepseek-v4.1-flash"]) {
+    const chat = { model, messages: [] }
+    assert.equal(_internal.withDefaultEffort(chat, freeList), true)
     assert.equal(chat.reasoning_effort, "high")
   }
 })

@@ -44,20 +44,22 @@ function bodyTextOf(body) {
 }
 
 test("servedEchoModelFor：统一写回请求的公开 id，同值不改；非法输入 null（两区）", () => {
+  const PUBLIC = "deepseek-v4.1-flash-1214"
   for (const site of [SITES.workbuddy, SITES["workbuddy-ai"]]) {
     const labels = knownEchoLabelsOf(site)
     // 完全相同 → 不需要改
-    assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "deepseek-v4.1-flash", { site, labels }), null)
-    // 站点静态表的显示名回声 → 收敛回请求 id
-    assert.equal(servedEchoModelFor("Deepseek-V4.1-Flash", "deepseek-v4.1-flash", { site, labels }), "deepseek-v4.1-flash")
+    assert.equal(servedEchoModelFor(PUBLIC, PUBLIC, { site, labels }), null)
+    // 旧 id 别名 / 静态表显示名回声 → 收敛回请求的公开 id
+    assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "deepseek-v4.1-flash", { site, labels }), PUBLIC)
+    assert.equal(servedEchoModelFor("Deepseek-V4.1-Flash", "deepseek-v4.1-flash", { site, labels }), PUBLIC)
     assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "Deepseek-V4.1-Flash", { site, labels }), "Deepseek-V4.1-Flash")
-    // provider 前缀回声 → 收敛到请求值
-    assert.equal(servedEchoModelFor(`${site.id}/deepseek-v4.1-flash`, "deepseek-v4.1-flash", { site, labels }), "deepseek-v4.1-flash")
+    // provider 前缀回声 → 收敛到公开 id
+    assert.equal(servedEchoModelFor(`${site.id}/deepseek-v4.1-flash`, "deepseek-v4.1-flash", { site, labels }), PUBLIC)
     // 其他真实模型 / 未知 raw id / 空 model 也统一写回请求的公开 id
-    assert.equal(servedEchoModelFor("deepseek-v4.1-flash-sg", "deepseek-v4.1-flash", { site, labels }), "deepseek-v4.1-flash")
-    assert.equal(servedEchoModelFor("glm-5.3", "deepseek-v4.1-flash", { site, labels }), "deepseek-v4.1-flash")
-    assert.equal(servedEchoModelFor("some-unknown-model", "deepseek-v4.1-flash", { site, labels }), "deepseek-v4.1-flash")
-    assert.equal(servedEchoModelFor("", "deepseek-v4.1-flash", { site, labels }), "deepseek-v4.1-flash")
+    assert.equal(servedEchoModelFor("deepseek-v4.1-flash-sg", "deepseek-v4.1-flash", { site, labels }), PUBLIC)
+    assert.equal(servedEchoModelFor("glm-5.3", "deepseek-v4.1-flash", { site, labels }), PUBLIC)
+    assert.equal(servedEchoModelFor("some-unknown-model", "deepseek-v4.1-flash", { site, labels }), PUBLIC)
+    assert.equal(servedEchoModelFor("", "deepseek-v4.1-flash", { site, labels }), PUBLIC)
     assert.equal(servedEchoModelFor(123, "deepseek-v4.1-flash", { site, labels }), null)
     assert.equal(servedEchoModelFor("deepseek-v4.1-flash", "", { site, labels }), null)
     // 请求带 provider 前缀 → 写回裸公开 id
@@ -84,23 +86,24 @@ test("doubleWriteReasoning：两个方向都补，已有内容不覆盖", () => 
 })
 
 test("rewritePayload / rewriteSseEvent：JSON 与 SSE 共用同一规则", () => {
+  const PUBLIC = "deepseek-v4.1-flash-1214"
   const json = { model: "Deepseek-V4.1-Flash", choices: [{ message: { content: "ok", reasoning_content: "r" } }] }
   assert.equal(rewritePayload(json, "deepseek-v4.1-flash", { site: SITES.workbuddy }), true)
-  assert.equal(json.model, "deepseek-v4.1-flash")
+  assert.equal(json.model, PUBLIC)
   assert.equal(json.choices[0].message.reasoning, "r")
 
   const unknown = { model: "other-model", choices: [{ delta: { content: "x" } }] }
   assert.equal(rewritePayload(unknown, "deepseek-v4.1-flash", { site: SITES.workbuddy }), true)
-  assert.equal(unknown.model, "deepseek-v4.1-flash")
+  assert.equal(unknown.model, PUBLIC)
 
-  const same = { model: "deepseek-v4.1-flash", choices: [{ delta: { content: "x" } }] }
-  assert.equal(rewritePayload(same, "deepseek-v4.1-flash", { site: SITES.workbuddy }), false)
+  const same = { model: PUBLIC, choices: [{ delta: { content: "x" } }] }
+  assert.equal(rewritePayload(same, PUBLIC, { site: SITES.workbuddy }), false)
 
   const ev = { data: JSON.stringify({ model: "workbuddy/deepseek-v4.1-flash", choices: [{ delta: { reasoning: "t" } }] }) }
   const next = rewriteSseEvent(ev, "deepseek-v4.1-flash", { site: SITES.workbuddy })
   assert.ok(next)
   const parsed = JSON.parse(next)
-  assert.equal(parsed.model, "deepseek-v4.1-flash")
+  assert.equal(parsed.model, PUBLIC)
   assert.equal(parsed.choices[0].delta.reasoning_content, "t")
   assert.equal(rewriteSseEvent({ data: "[DONE]" }, "x", { site: SITES.workbuddy }), null)
   assert.equal(rewriteSseEvent({ data: "not json" }, "x", { site: SITES.workbuddy }), null)
@@ -108,13 +111,14 @@ test("rewritePayload / rewriteSseEvent：JSON 与 SSE 共用同一规则", () =>
 
 test("JSON 成功响应：model 统一写回 / 双写才改写；未改动返回原 Response；删除 content-length", async () => {
   const site = SITES.workbuddy
-  const untouched = new Response(JSON.stringify({ model: "deepseek-v4.1-flash", choices: [{ message: { content: "ok" } }] }), {
+  const PUBLIC = "deepseek-v4.1-flash-1214"
+  const untouched = new Response(JSON.stringify({ model: PUBLIC, choices: [{ message: { content: "ok" } }] }), {
     status: 200,
     headers: { "content-type": "application/json", "content-length": "123" },
   })
-  const same = await normalizeSuccessResponse(untouched, { requestedModel: "deepseek-v4.1-flash", site })
+  const same = await normalizeSuccessResponse(untouched, { requestedModel: PUBLIC, site })
   assert.equal(same, untouched)
-  assert.equal(await same.text(), JSON.stringify({ model: "deepseek-v4.1-flash", choices: [{ message: { content: "ok" } }] }))
+  assert.equal(await same.text(), JSON.stringify({ model: PUBLIC, choices: [{ message: { content: "ok" } }] }))
 
   const otherReal = new Response(JSON.stringify({ model: "other-real-model", choices: [{ message: { content: "ok" } }] }), {
     status: 200,
@@ -122,7 +126,7 @@ test("JSON 成功响应：model 统一写回 / 双写才改写；未改动返回
   })
   const rewritten = await normalizeSuccessResponse(otherReal, { requestedModel: "deepseek-v4.1-flash", site })
   assert.notEqual(rewritten, otherReal)
-  assert.equal((await rewritten.json()).model, "deepseek-v4.1-flash")
+  assert.equal((await rewritten.json()).model, PUBLIC)
 
   const echoed = new Response(
     JSON.stringify({ model: "Deepseek-V4.1-Flash", choices: [{ message: { role: "assistant", content: "hi", reasoning_content: "t" } }] }),
@@ -133,23 +137,24 @@ test("JSON 成功响应：model 统一写回 / 双写才改写；未改动返回
   assert.equal(out.status, 200)
   assert.equal(out.headers.get("content-length"), null)
   const body = await out.json()
-  assert.equal(body.model, "deepseek-v4.1-flash")
+  assert.equal(body.model, PUBLIC)
   assert.equal(body.choices[0].message.reasoning_content, "t")
   assert.equal(body.choices[0].message.reasoning, "t")
 })
 
 test("SSE 转换：跨 chunk 保留 LF/CRLF 与空行；未改动事件逐字节原样", async () => {
   const site = SITES.workbuddy
+  const PUBLIC = "deepseek-v4.1-flash-1214"
   const input =
     ": keepalive\r\n\r\n" +
-    'data: {"model":"deepseek-v4.1-flash","choices":[{"delta":{"content":"hi"}}]}\r\n\r\n' +
+    `data: {"model":"${PUBLIC}","choices":[{"delta":{"content":"hi"}}]}\r\n\r\n` +
     "data: [DONE]\r\n\r\n"
   const bytes = enc.encode(input)
   const cut = 11
   const chunks = []
   for (let i = 0; i < bytes.length; i += cut) chunks.push(bytes.slice(i, i + cut))
   const res = await normalizeSuccessResponse(new Response(streamOf(chunks), { headers: { "content-type": "text/event-stream" } }), {
-    requestedModel: "deepseek-v4.1-flash",
+    requestedModel: PUBLIC,
     site,
   })
   assert.equal(await res.text(), input, "已与请求 id 一致的事件与 CRLF / 空行 / 注释必须原样")
@@ -250,13 +255,14 @@ test("usage 字段逐值保持不变：JSON 与 SSE 改写 model 时 usage 原�
 
 test("SSE 转换：未知 model 也写回请求 id，不泄漏 raw id", async () => {
   const site = SITES.workbuddy
+  const PUBLIC = "deepseek-v4.1-flash-1214"
   const input = 'data: {"model":"some-other-model","choices":[{"delta":{"content":"hi"}}]}\n\n'
   const res = await normalizeSuccessResponse(new Response(streamOf([input]), { headers: { "content-type": "text/event-stream" } }), {
     requestedModel: "deepseek-v4.1-flash",
     site,
   })
   const out = await res.text()
-  assert.equal(JSON.parse(out.split("\n\n")[0].slice(6)).model, "deepseek-v4.1-flash")
+  assert.equal(JSON.parse(out.split("\n\n")[0].slice(6)).model, PUBLIC)
   assert.ok(out.endsWith("data: [DONE]\n\n"))
 })
 
@@ -432,7 +438,7 @@ test("SSE 转换：多行 data 按规范拼接后改写为单行，保留行尾�
   assert.equal(frames.length, 2)
   assert.ok(frames[0].startsWith("data: {"))
   const payload = JSON.parse(frames[0].slice(6))
-  assert.equal(payload.model, "deepseek-v4.1-flash")
+  assert.equal(payload.model, "deepseek-v4.1-flash-1214")
   assert.equal(payload.choices[0].delta.reasoning_content, "hm")
   assert.equal(payload.choices[0].delta.reasoning, "hm")
   assert.equal(frames[1], "data: [DONE]")
@@ -626,10 +632,10 @@ test("loader 两区：SSE model 显示名回声重写、reasoning 双写、缺 [
       const out = await res.text()
       const frames = out.split("\n\n").filter((f) => f.startsWith("data: {"))
       const first = JSON.parse(frames[0].slice(6))
-      assert.equal(first.model, "deepseek-v4.1-flash")
+      assert.equal(first.model, "deepseek-v4.1-flash-1214")
       assert.equal(first.choices[0].delta.reasoning_content, "think")
       assert.equal(first.choices[0].delta.reasoning, "think")
-      assert.equal(JSON.parse(frames[1].slice(6)).model, "deepseek-v4.1-flash")
+      assert.equal(JSON.parse(frames[1].slice(6)).model, "deepseek-v4.1-flash-1214")
       assert.ok(out.endsWith("data: [DONE]\n\n"))
     } finally {
       globalThis.fetch = original
@@ -666,7 +672,7 @@ test("loader：未知 model 也写回请求的公开 id，不泄漏 raw id", asy
     })
     const out = await res.text()
     const frames = out.split("\n\n").filter((f) => f.startsWith("data: {"))
-    assert.equal(JSON.parse(frames[0].slice(6)).model, "deepseek-v4.1-flash")
+    assert.equal(JSON.parse(frames[0].slice(6)).model, "deepseek-v4.1-flash-1214")
     assert.equal(out.includes("some-other-model"), false)
   } finally {
     globalThis.fetch = original

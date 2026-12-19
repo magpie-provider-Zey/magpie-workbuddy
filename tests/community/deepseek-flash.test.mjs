@@ -18,6 +18,8 @@ const real = globalThis.fetch
 afterEach(() => (globalThis.fetch = real))
 
 const configs = JSON.parse(readFileSync(new URL("./testdata/config-561.json", import.meta.url), "utf8"))
+// 2026-12-19: both builds expose deepseek-v4.1-flash under its 1214 public id.
+const PUB = "deepseek-v4.1-flash-1214"
 
 async function listed(site) {
   globalThis.fetch = async () => new Response(JSON.stringify(configs[site]))
@@ -27,14 +29,20 @@ async function listed(site) {
 
 test("the China build's deepseek-v4.1-flash takes the config's million, as its other models do", async () => {
   const m = await listed("workbuddy")
-  expect(m["deepseek-v4.1-flash"].context).toBe(1000000)
+  expect(m[PUB].context).toBe(1000000)
+  expect(m["deepseek-v4.1-flash"]).toBeUndefined()
   expect(m["glm-5.3-flash"].context).toBe(1000000)
   expect(m["deepseek-v4-pro"].context).toBe(1000000)
 })
 
 test("WorkBuddy AI's deepseek-v4.1-flash keeps the config's million", async () => {
   const m = await listed("workbuddy-ai")
-  expect(m["deepseek-v4.1-flash"].context).toBe(1000000)
+  expect(m[PUB].context).toBe(1000000)
+  // 2026-12-19 id alignment: deepseek-v4.1-flash is listed as deepseek-v4.1-flash-1214
+  // (apiId keeps the upstream id, the legacy id stays a request alias).
+  expect(m[PUB].apiId).toBe("deepseek-v4.1-flash")
+  expect(m[PUB].name).toBe("DeepSeek V4.1 Flash 1214")
+  expect(m["deepseek-v4.1-flash"]).toBeUndefined()
   // 2026-12-17 id cleanup: workbuddy-ai lists the paid -sg under its public id
   // deepseek-v4.1-flash-1214-sg, keeps the upstream id in apiId, and no longer
   // lists the legacy id (it stays a request alias).
@@ -52,7 +60,7 @@ test("a context >= 1M is normalized to 1,000,000; a smaller one keeps its real v
   }
   globalThis.fetch = async () => new Response(JSON.stringify(cfg))
   const out = await _internal.liveModels(_internal.SITES.workbuddy, { access: "a", uid: "u" })
-  const big = out.find((m) => m.id === "deepseek-v4.1-flash")
+  const big = out.find((m) => m.id === PUB)
   expect(big.context).toBe(1000000)
   expect(big.tag).toBeUndefined()
   const small = out.find((m) => m.id === "glm-5.3-flash")
@@ -66,13 +74,14 @@ test("neither build caps a model below its config; static contexts are normalize
     const listed = _internal.configModels(_internal.SITES[site])
     for (const [id, , context] of _internal.SITES[site].models) {
       const expected = context >= 1000000 ? 1000000 : context
-      expect(listed[id].limit.context).toBe(expected)
-      expect("output" in listed[id].limit).toBe(false)
-      if (expected >= 1000000) expect(listed[id].tag).toBeUndefined()
-      else expect(listed[id].tag).toBe(`${Math.round(expected / 1000)}K`)
+      const key = id === "deepseek-v4.1-flash" ? PUB : id
+      expect(listed[key].limit.context).toBe(expected)
+      expect("output" in listed[key].limit).toBe(false)
+      if (expected >= 1000000) expect(listed[key].tag).toBeUndefined()
+      else expect(listed[key].tag).toBe(`${Math.round(expected / 1000)}K`)
     }
   }
-  expect(_internal.configModels(_internal.SITES.workbuddy)["deepseek-v4.1-flash"].limit.context).toBe(1000000)
+  expect(_internal.configModels(_internal.SITES.workbuddy)[PUB].limit.context).toBe(1000000)
 })
 
 // The refusal's words are the ones 1529119384 got from copilot.tencent.com
@@ -109,13 +118,13 @@ for (const [shape, body] of [
 test("deepseek-v4.1-flash lists none on both builds, its paid id too", async () => {
   const cn = await listed("workbuddy")
   const ai = await listed("workbuddy-ai")
-  expect(cn["deepseek-v4.1-flash"].efforts).toEqual(["none", "low", "high", "max"])
-  expect(ai["deepseek-v4.1-flash"].efforts).toEqual(["none", "low", "high", "max"])
+  expect(cn[PUB].efforts).toEqual(["none", "low", "high", "max"])
+  expect(ai[PUB].efforts).toEqual(["none", "low", "high", "max"])
   expect(ai["deepseek-v4.1-flash-1214-sg"].efforts).toEqual(["none", "low", "high", "max"])
   expect(ai["deepseek-v4.1-flash-1214-sg"].apiId).toBe("deepseek-v4.1-flash-sg")
   // its default stays what the config says
-  expect(cn["deepseek-v4.1-flash"].effort).toBe("high")
-  expect(Object.keys(_internal.configModels(_internal.SITES.workbuddy)["deepseek-v4.1-flash"].variants)).toEqual(["none", "low", "high", "max"])
+  expect(cn[PUB].effort).toBe("high")
+  expect(Object.keys(_internal.configModels(_internal.SITES.workbuddy)[PUB].variants)).toEqual(["none", "low", "high", "max"])
 })
 
 test("glm-5.3-flash, which can't turn thinking off, still lists no none", async () => {

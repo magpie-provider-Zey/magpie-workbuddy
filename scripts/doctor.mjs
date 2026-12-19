@@ -115,7 +115,12 @@ export async function runDoctor({
           add(optionKeys.includes("auto_compensation"), "国服声明 auto_compensation 选项", optionKeys.join(","))
           const growth = (hooks.auth.options ?? []).find((o) => o.key === "growth_center")
           add(growth?.default === false, "growth_center 默认关闭", "风险自动任务必须默认关")
-          add(Boolean(provider?.models?.["deepseek-v4.1-flash"]), "国服静态表保留 deepseek-v4.1-flash id", "不得改模型 id")
+          add(
+            provider?.models?.["deepseek-v4.1-flash-1214"]?.apiId === "deepseek-v4.1-flash" &&
+              provider?.models?.["deepseek-v4.1-flash-1214"]?.name === "DeepSeek V4.1 Flash 1214",
+            "国服静态表公开 1214 id（apiId 留上游 raw id）",
+            "缺 deepseek-v4.1-flash-1214 / apiId",
+          )
           add(typeof hooks.auth.checkin === "function", "国服有 checkin", "缺 checkin 钩子")
         } else {
           add(!optionKeys.includes("growth_center"), "国际服不声明 growth_center", "国际版无成长中心")
@@ -137,16 +142,42 @@ export async function runDoctor({
         "workbuddy-ai 公开模型 id 映射正确",
         "deepseek-v4.1-flash-sg → deepseek-v4.1-flash-1214-sg",
       )
-      add(Object.keys(sites.workbuddy?.modelIds ?? {}).length === 0, "国服不映射模型 id", "workbuddy.modelIds 应为空")
+      const aiFree = sites["workbuddy-ai"]?.modelIds?.["deepseek-v4.1-flash"]
+      add(
+        aiFree?.id === "deepseek-v4.1-flash-1214" &&
+          aiFree?.apiId === "deepseek-v4.1-flash" &&
+          aiFree?.name === "DeepSeek V4.1 Flash 1214",
+        "workbuddy-ai 免费 deepseek 公开 1214 id",
+        "deepseek-v4.1-flash → deepseek-v4.1-flash-1214",
+      )
+      const cnMap = sites.workbuddy?.modelIds?.["deepseek-v4.1-flash"]
+      add(
+        cnMap?.id === "deepseek-v4.1-flash-1214" &&
+          cnMap?.apiId === "deepseek-v4.1-flash" &&
+          cnMap?.name === "DeepSeek V4.1 Flash 1214",
+        "国服 deepseek 公开 1214 id",
+        "workbuddy deepseek-v4.1-flash → deepseek-v4.1-flash-1214",
+      )
       try {
         const runtime = await import(pathToFileURL(join(root, "src", "workbuddy", "runtime.mjs")).href)
         const internal = runtime._internal ?? {}
         add(internal.OFF_TAKEN?.has("deepseek-v4.1-flash-1214-sg") === true, "OFF_TAKEN 含新公开 id", "缺 deepseek-v4.1-flash-1214-sg")
+        add(internal.OFF_TAKEN?.has("deepseek-v4.1-flash-1214") === true, "OFF_TAKEN 含 1214 公开 id", "缺 deepseek-v4.1-flash-1214")
         add(internal.OFF_TAKEN?.has("deepseek-v4.1-flash-sg") === true, "OFF_TAKEN 保留旧 id 别名", "缺 deepseek-v4.1-flash-sg")
+        add(
+          internal.FREE_WINDOW_AI?.aliases?.includes("deepseek-v4.1-flash-1214") === true,
+          "AI 限量表含 1214 公开 id",
+          "FREE_WINDOW_AI 缺 deepseek-v4.1-flash-1214",
+        )
         add(
           internal.FREE_WINDOW_AI?.aliases?.includes("deepseek-v4.1-flash-1214-sg") === true,
           "AI 限量表含新公开 id",
           "FREE_WINDOW_AI 缺 deepseek-v4.1-flash-1214-sg",
+        )
+        add(
+          internal.CN_ESTIMATED_WINDOWS?.[0]?.aliases?.includes("deepseek-v4.1-flash-1214") === true,
+          "国服限量表含 1214 公开 id",
+          "CN_ESTIMATED_WINDOWS 缺 deepseek-v4.1-flash-1214",
         )
         const sites = loaded._internal?.SITES ?? {}
         const alnum = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")
@@ -233,7 +264,10 @@ export async function runDoctor({
   if (existsSync(readmePath)) {
     const readme = readFileSync(readmePath, "utf8")
     add(
-      readme.includes("1214") && readme.includes("deepseek-v4.1-flash-sg") && readme.includes("deepseek-v4.1-flash-1214-sg"),
+      readme.includes("1214") &&
+        readme.includes("deepseek-v4.1-flash-1214") &&
+        readme.includes("deepseek-v4.1-flash-sg") &&
+        readme.includes("deepseek-v4.1-flash-1214-sg"),
       "README 记录 12-17 指纹与公开模型 id",
       "缺指纹/公开 id 说明",
     )

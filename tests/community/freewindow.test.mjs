@@ -58,9 +58,10 @@ test("a window counts in + cache_read + out", () => {
   expect(w.limit).toBe(1e8)
   expect(w.unit).toBe("tokens")
   expect(w.display).toBe("7.6M / 100M")
-  // 2026-12-17: the paid id is public as deepseek-v4.1-flash-1214-sg; the
-  // legacy -sg id stays named as a request alias.
-  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"])
+  // 2026-12-17/12-19: the free id is public as deepseek-v4.1-flash-1214, the
+  // paid id as deepseek-v4.1-flash-1214-sg; the legacy -sg id stays a request
+  // alias.
+  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"])
 })
 
 // reading in + out alone is 20x too small and never reaches a cap, so a
@@ -102,7 +103,7 @@ test("the public id and legacy -sg count in the same window as the free id", () 
   ]
   const w = _internal.freeWindowOf(rows, "me@example.com", at("2026-10-20T21:00:00+08:00"))
   expect(w.amount).toBe(50_015_000)
-  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"])
+  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"])
 })
 
 test("other accounts, other models and the other build are left out", () => {
@@ -142,7 +143,7 @@ test("the China build counts its own rows against 200M", () => {
   // the card says the cap is an estimate, and names its own model
   expect(w.name).toBe("deepseek-v4.1-flash tokens (est.)")
   expect(w.unit).toBe("")
-  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg"])
+  expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-sg"])
 })
 
 // one phone number can be signed in to both builds, and both write to one

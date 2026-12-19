@@ -56,16 +56,17 @@ const KEEP_RENEWED_MS = 60 * 1000 // how long a refresh's result answers for the
 
 // OFF_TAKEN are models that turn thinking off for reasoning_effort "none"
 // though the config says onlyReasoning (so WorkBuddy's own client offers no
-// off switch): deepseek-v4.1-flash, and the same model under its paid id
-// deepseek-v4.1-flash-sg (public id deepseek-v4.1-flash-1214-sg on
-// workbuddy-ai after the 2026-12-17 id cleanup; the upstream id and the old
-// id stay in the set as request aliases).
+// off switch): deepseek-v4.1-flash (public id deepseek-v4.1-flash-1214 on
+// both sites after the 2026-12-19 id alignment), and the same model under its
+// paid id deepseek-v4.1-flash-sg (public id deepseek-v4.1-flash-1214-sg on
+// workbuddy-ai after the 2026-12-17 id cleanup; the upstream ids and the old
+// ids stay in the set as request aliases).
 // Measured 2026-10-31 on www.workbuddy.ai: "none" answered 200 with 0
 // reasoning tokens on both, where "low" thought 1221 and 1127; and on the
 // China build by the reporter of plugins#563 (0 reasoning tokens, a 30-item
 // prompt in 14s instead of 50s). Without the level magpie sends "low" for
 // a client's "none".
-const OFF_TAKEN = new Set(["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg", "deepseek-v4.1-flash-1214-sg"])
+const OFF_TAKEN = new Set(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-sg", "deepseek-v4.1-flash-1214-sg"])
 
 // textOnly says whether site drops the images sent to model, whatever its
 // config says. On 2026-10-13, with a real WorkBuddy AI account (Yirasumi on
@@ -2283,7 +2284,7 @@ const CN_ESTIMATED_WINDOWS = [
   {
     provider: "workbuddy",
     model: "deepseek-v4.1-flash",
-    aliases: ["deepseek-v4.1-flash-sg"],
+    aliases: ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-sg"],
     cap: 2e8,
     name: "deepseek-v4.1-flash tokens (est.)",
     short: "~200M",
@@ -2294,13 +2295,15 @@ const CN_ESTIMATED_WINDOWS = [
 ]
 // WorkBuddy AI's window keeps the name it shipped with: there the model is
 // served at x0.00, so "Free model tokens" is what it is. Its aliases carry
-// the paid id's public id (deepseek-v4.1-flash-1214-sg, 2026-12-17 id
-// cleanup) and the legacy id deepseek-v4.1-flash-sg, which still works as
-// a request alias, so magpie's exact match finds every selectable id.
+// the free id's public id (deepseek-v4.1-flash-1214, 2026-12-19 id
+// alignment), the paid id's public id (deepseek-v4.1-flash-1214-sg,
+// 2026-12-17 id cleanup) and the legacy id deepseek-v4.1-flash-sg, which
+// still works as a request alias, so magpie's exact match finds every
+// selectable id.
 const FREE_WINDOW_AI = {
   provider: "workbuddy-ai",
   model: "deepseek-v4.1-flash",
-  aliases: ["deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"],
+  aliases: ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"],
   cap: 1e8,
   name: "Free model tokens",
   short: "100M",

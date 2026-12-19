@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 0.1.8-local.20261219-flash-1214 — 2026-12-19 免费版 id 对齐 1214（双区）
+
+- **公开 id**：`workbuddy`（国服）与 `workbuddy-ai`（国际）的免费模型 `deepseek-v4.1-flash` 对外公开为 `deepseek-v4.1-flash-1214`，显示名 `DeepSeek V4.1 Flash 1214`；`apiId` / `api.id` 仍为上游原始 `deepseek-v4.1-flash`，旧 id 保留为请求别名，转发时映射回上游原始 id；与 2026-12-17 指纹判定的 1214 版本对齐。
+- **回显与窗口**：按请求公开 id 归一 2xx JSON / SSE 回显（旧 id 或上游原始 id 请求都回写 `deepseek-v4.1-flash-1214`）；`OFF_TAKEN`、`FREE_WINDOW_AI` 与 `CN_ESTIMATED_WINDOWS` 的别名同步加入 `deepseek-v4.1-flash-1214`，额度窗口与 `free_only` 判定覆盖新旧 id。国际区付费 id `deepseek-v4.1-flash-1214-sg` 保持不变。
+- **文档与检查**：README 模型表与 id 对照表、`scripts/doctor.mjs` 静态表与映射断言同步；`tests/echo-sse`、`model-catalog-rules`、`model-id-alias`、社区 `deepseek-flash` / `filtered` / `freewindow` / `usage` 更新断言。
+- **测试**：Node 282 通过 / 0 失败；社区兼容回归 318 通过 / 0 失败；`npm run check` 46 项通过 / 0 失败；doctor 73 通过 / 0 失败；`check-ua` 与 `check-error-codes` 失败 0。
+- **未验证**：未发真实上游请求；真实聊天回显与 3426 目录待重载后核对。
+
 ## 0.1.8-local.20261218-catalog-r5 — 2026-12-18 第五轮定点修复（回退 / 本地拦截 / 大首帧嗅探）
 
 - **显式禁用/不可用不再因回退重新列出**：`liveModels` 回退链保留显式可用性过滤（`disabled` / `enabled:false` / `available:false` / `visible:false` / `show:false` / `presentation.*` / `access:false` / `status` / `availability` / `accessStatus` / `tags` 不可用标记等），只放宽账号/token 套餐 `allowlist` 与 `requiredPlan` 门槛；全部显式禁用时按空目录失败。静态兜底同样剔除显式不可用条目，全过滤时返回空表而非原表（套餐门槛在静态兜底可放宽）。更新 `tests/model-catalog-rules.test.mjs` 中把回退保留禁用项写成预期的旧断言。

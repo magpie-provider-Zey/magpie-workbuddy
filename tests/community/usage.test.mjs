@@ -215,11 +215,11 @@ test("a desktop sign-in the app keeps encrypted says so, and that the browser si
 // TestWBCreditsRate): x0.03 is 0.03, X1.00 is 1; x0.00 is free and no
 // rate, and one it can't read (or an infinite one) is neither.
 test("each model's rate is its credits", async () => {
-  // 2026-12-17 id cleanup: only workbuddy-ai maps -sg to its public id; the
-  // China build keeps the upstream id, and both keep rate/free metadata.
-  for (const [plugin, paidKey] of [
-    [WorkBuddyAuthPlugin, "deepseek-v4.1-flash-sg"],
-    [WorkBuddyAIAuthPlugin, "deepseek-v4.1-flash-1214-sg"],
+  // 2026-12-19 id alignment: both builds map the free id to its public
+  // deepseek-v4.1-flash-1214 id; only workbuddy-ai maps -sg to its public id.
+  for (const [plugin, freeKey, paidKey] of [
+    [WorkBuddyAuthPlugin, "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-sg"],
+    [WorkBuddyAIAuthPlugin, "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1214-sg"],
   ]) {
     const calls = serve({ "/v3/config": () => ok({
       agents: [{ name: "cli", models: ["deepseek-v4.1-flash", "deepseek-v4.1-flash-sg", "gpt-5.5", "kimi-k3", "hy3", "odd", "inf"] }],
@@ -238,7 +238,7 @@ test("each model's rate is its credits", async () => {
     const ms = await hooks.provider.models({ id: hooks.auth.provider, models: {} }, { auth })
     expect(calls.map((c) => c.url.pathname)).toEqual(["/v3/config"])
     expect(Object.fromEntries(Object.entries(ms).map(([k, m]) => [k, [m.rate, m.free]]))).toEqual({
-      "deepseek-v4.1-flash": [0, true],
+      [freeKey]: [0, true],
       [paidKey]: [0.03, false],
       "gpt-5.5": [1, false],
       "kimi-k3": [1.5, false],
@@ -246,6 +246,9 @@ test("each model's rate is its credits", async () => {
       odd: [0, false],
       inf: [0, false],
     })
+    expect(ms[freeKey].api.id).toBe("deepseek-v4.1-flash")
+    expect(ms[freeKey].name).toBe("DeepSeek V4.1 Flash 1214")
+    expect(ms["deepseek-v4.1-flash"]).toBeUndefined()
     expect(ms[paidKey].api.id).toBe("deepseek-v4.1-flash-sg")
     if (paidKey !== "deepseek-v4.1-flash-sg") {
       expect(ms[paidKey].name).toBe("DeepSeek V4.1 Flash 1214 (SG)")
@@ -279,12 +282,12 @@ test("WorkBuddy AI's GLM models are text-only, its others and China's GLM keep i
   }
   expect(await images(WorkBuddyAIAuthPlugin)).toEqual({
     "glm-5.3-flash": [false, false], "glm-5.3": [false, false], "glm-5.2": [false, false], "glm-6": [false, false],
-    "deepseek-v4.1-flash": [true, true], "kimi-k3": [true, true], "gemini-3.5-flash": [true, true], "gpt-5.5": [true, true],
+    "deepseek-v4.1-flash-1214": [true, true], "kimi-k3": [true, true], "gemini-3.5-flash": [true, true], "gpt-5.5": [true, true],
     hy3: [false, false], "said-nothing": [false, false],
   })
   expect(await images(WorkBuddyAuthPlugin)).toEqual({
     "glm-5.3-flash": [true, true], "glm-5.3": [true, true], "glm-5.2": [true, true], "glm-6": [true, true],
-    "deepseek-v4.1-flash": [true, true], "kimi-k3": [true, true], "gemini-3.5-flash": [true, true], "gpt-5.5": [true, true],
+    "deepseek-v4.1-flash-1214": [true, true], "kimi-k3": [true, true], "gemini-3.5-flash": [true, true], "gpt-5.5": [true, true],
     hy3: [false, false], "said-nothing": [false, false],
   })
   const { textOnly, SITES } = _internal
@@ -701,7 +704,7 @@ test("credits used up don't count the free models (plugins#138, hheei)", async (
     serve({ "/billing/meter/get-user-resource-summary": () => ok(SPENT), "/v3/config": FREE_CFG })
     const auth = { type: "oauth", access: "a", refresh: "r", expires: later(), uid: "u", domain: "" }
     expect(await usageOf(plugin, auth)).toEqual({ signIn: "kept", plan: "Free plan", windows: [{
-      name: "Credits", used: 100, display: "560 / 560", amount: 560, limit: 560, unit: "credits", notModels: ["deepseek-v4.1-flash"] }] })
+      name: "Credits", used: 100, display: "560 / 560", amount: 560, limit: 560, unit: "credits", notModels: ["deepseek-v4.1-flash-1214"] }] })
   }
 })
 
@@ -712,7 +715,7 @@ test("an enterprise account's credits don't count the free models either", async
     "/v3/config": FREE_CFG,
   })
   const auth = { type: "oauth", access: "ent-access", refresh: "r", expires: later(), uid: "u9", domain: "www.workbuddy.cn", enterpriseId: "ent-1" }
-  expect((await usageOf(WorkBuddyAuthPlugin, auth)).windows[0].notModels).toEqual(["deepseek-v4.1-flash"])
+  expect((await usageOf(WorkBuddyAuthPlugin, auth)).windows[0].notModels).toEqual(["deepseek-v4.1-flash-1214"])
 })
 
 test("a model list that can't be read leaves the credits counting every model", async () => {

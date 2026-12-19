@@ -92,7 +92,7 @@
 | `hy4std` | 960,000 |
 | `hy4flash` | 960,000 |
 | `hy4flash-free` | 960,000 |
-| `deepseek-v4.1-flash` | 1,000,000 |
+| `deepseek-v4.1-flash-1214` | 1,000,000 |
 | `deepseek-v4-pro` | 1,000,000 |
 | `minimax-m4` | 1,000,000 |
 | `minimax-m4-highspeed` | 1,000,000 |
@@ -117,7 +117,7 @@
 | `hy4std` | 960,000 |
 | `hy4flash` | 960,000 |
 | `hy4flash-free` | 960,000 |
-| `deepseek-v4.1-flash` | 1,000,000 |
+| `deepseek-v4.1-flash-1214` | 1,000,000 |
 | `deepseek-v4.1-flash-1214-sg` | 1,000,000 |
 | `gpt-6.3-astra` | 1,000,000 |
 | `gpt-6.2-astra` | 1,000,000 |
@@ -146,24 +146,26 @@
 
 ### 静态兜底表（`src/sites.mjs`）
 
-未登录或 `/v3/config` 读取失败时使用；实时目录可以上架 / 下架模型并覆盖上下文、思考档位与倍率。模型 id 保持不变（显示名由 magpie settings / `modelNames` 管）。
+未登录或 `/v3/config` 读取失败时使用；实时目录可以上架 / 下架模型并覆盖上下文、思考档位与倍率。对外列出的公开模型 id 按下方「模型 id 对照」映射（上游 id 留在 `apiId` / `api.id`）。
 
-- 国服 `workbuddy`（15）：`auto`、`hy4-preview-f`、`hy3`、`hy3-x`、`deepseek-v4.1-flash`、`glm-5.3`、`glm-5.3-flash`、`glm-5.2`、`glm-5.1`、`glm-5v-turbo`、`minimax-m3`、`kimi-k3-1`、`kimi-k2.7`、`kimi-k2.6`、`deepseek-v4-pro`。
+- 国服 `workbuddy`（15）：`auto`、`hy4-preview-f`、`hy3`、`hy3-x`、`deepseek-v4.1-flash-1214`（上游 `deepseek-v4.1-flash`）、`glm-5.3`、`glm-5.3-flash`、`glm-5.2`、`glm-5.1`、`glm-5v-turbo`、`minimax-m3`、`kimi-k3-1`、`kimi-k2.7`、`kimi-k2.6`、`deepseek-v4-pro`。
 - 国际服 `workbuddy-ai`（16）：`default-model`、`fast-model`、`balanced-model`、`primary-model`、`deep-model`、`gpt-5.5`、`gpt-5.4`、`gpt-5.3-codex`、`gemini-3.1-pro`、`gemini-3.5-flash`、`glm-5.3`、`glm-5.2`、`hy3`、`kimi-k3`、`kimi-k2.6`、`minimax-m3`。
 
-### 模型 id 对照（2026-12-17 清理）
+### 模型 id 对照（2026-12-17 / 2026-12-19 清理）
 
 | Provider | 公开模型 id | 显示名 | 上游 id（`apiId` / `api.id`） | 旧 id（请求别名，不列出） |
 |---|---|---|---|---|
+| `workbuddy` | `deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` |
+| `workbuddy-ai` | `deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` |
 | `workbuddy-ai` | `deepseek-v4.1-flash-1214-sg` | DeepSeek V4.1 Flash 1214 (SG) | `deepseek-v4.1-flash-sg` | `deepseek-v4.1-flash-sg` |
 
-- 显示名的字母数字串（忽略大小写与标点）与模型 id 一致，同供应商内无重名，与 `deepseek-v4.1-flash` 不再同名。国服 `workbuddy` 不映射；两区的 `deepseek-v4.1-flash` 保持原样。
-- 上游请求仍发 `deepseek-v4.1-flash-sg`：实时目录、`provider.models` 与静态 `configModels` 对外列出公开 id 并保留 `apiId` / `api.id`；loader 出站时把公开 id、旧别名与 magpie 传入的 `api.id` 统一换回上游 id，成功响应回声写回公开 id。
-- 上下文 1,000,000、输出 128,000、倍率 x0.03、非免费、图片 / 工具能力、effort `none, low, high, max`（默认 high）全部保留；`OFF_TAKEN`、`FREE_WINDOW_AI` 限量表（aliases 含公开 id 与旧 id）、`free_only` 与默认 effort 匹配同步新 id。
+- 显示名的字母数字串（忽略大小写与标点）与模型 id 一致，同供应商内无重名；两区 `deepseek-v4.1-flash` 的公开 id 都是 `deepseek-v4.1-flash-1214`，`workbuddy-ai` 的 `-sg` 是 `deepseek-v4.1-flash-1214-sg`。
+- 上游请求仍发 raw id（`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`）：实时目录、`provider.models` 与静态 `configModels` 对外列出公开 id 并保留 `apiId` / `api.id`；loader 出站时把公开 id、旧别名与 magpie 传入的 `api.id` 统一换回上游 id，成功响应回声写回公开 id。
+- 上下文 1,000,000、effort `none, low, high, max`（默认 high）与能力字段保留；`OFF_TAKEN`、限量表（`CN_ESTIMATED_WINDOWS` / `FREE_WINDOW_AI` 的 aliases 含新公开 id 与旧 id）、`free_only` 与默认 effort 匹配同步新 id。
 
 ### 2026-12-17 指纹核对
 
-- `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash` 在 2026-12-17 的模型实验室指纹（3489，3 样本）中判为 **DeepSeek V4.1 Flash 1214**；两区的 `deepseek-v4.1-flash` 模型 id 保持不变。
+- `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash` 在 2026-12-17 的模型实验室指纹（3489，3 样本）中判为 **DeepSeek V4.1 Flash 1214**；2026-12-19 已按版本对齐红线把两区该模型公开成 `deepseek-v4.1-flash-1214`（显示名 `DeepSeek V4.1 Flash 1214`），上游 id 不变、旧 id 仍作请求别名。
 - `workbuddy-ai/deepseek-v4.1-flash-sg`（实时目录里的付费 / 同家族 id 的旧写法）现公开为 `workbuddy-ai/deepseek-v4.1-flash-1214-sg`，上游 id 仍是 `deepseek-v4.1-flash-sg`；该上游 id 当轮不在指纹名单，版本**待查**；`OFF_TAKEN` 仍把它与 `deepseek-v4.1-flash` 一起当作可关闭思考的同一家族。
 - 响应体里的 `model` 统一写回请求的公开 id（不把 raw id 透传给宿主），但回声本身不当作版本证据。
 

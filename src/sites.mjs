@@ -12,7 +12,8 @@ const CN_MODELS = [
   ["hy3", "Hy3", 192000, ["low", "high"]],
   ["hy3-x", "Hy3-X", 192000, ["low", "high"]],
   // 2026-12-17 指纹（3489 模型实验室）：workbuddy/deepseek-v4.1-flash 判为 1214。
-  // 模型 id 保持不变；显示名由 magpie 的 settings/modelNames 管，插件静态表只做兜底。
+  // 2026-12-19 按版本对齐红线公开成 deepseek-v4.1-flash-1214（见 modelIds）；
+  // 静态表仍写上游 raw id，configModels 负责换成公开 id/显示名。
   ["deepseek-v4.1-flash", "Deepseek-V4.1-Flash", 1000000, ["none", "low", "high", "max"]],
   ["glm-5.3", "GLM-5.3", 1000000, ["low", "high", "max"]],
   ["glm-5.3-flash", "GLM-5.3-Flash", 1000000, ["low", "high", "max"]],
@@ -50,14 +51,28 @@ const AI_MODELS = [
 // （Deepseek-V4.1-Flash），magpie 会把原始 id 小字露出。对外公开成
 // deepseek-v4.1-flash-1214-sg、显示名 "DeepSeek V4.1 Flash 1214 (SG)"；
 // 上游请求仍发 deepseek-v4.1-flash-sg（apiId），旧 id 继续作请求别名但不列在
-// 模型表里。国服不映射；两区的 deepseek-v4.1-flash 保持原样。
+// 模型表里。
 //
-// 2026-12-17 指纹（3489 模型实验室）：workbuddy-ai/deepseek-v4.1-flash 判为 1214；
+// 2026-12-17 指纹（3489 模型实验室）：workbuddy/deepseek-v4.1-flash 与
+// workbuddy-ai/deepseek-v4.1-flash 都判为 1214。2026-12-19 按版本对齐红线
+// 把两区的 deepseek-v4.1-flash 对外公开成 deepseek-v4.1-flash-1214、显示名
+// "DeepSeek V4.1 Flash 1214"；上游请求仍发 deepseek-v4.1-flash，旧 id 继续
+// 作请求别名但不列在模型表里（apiId / api.id 保留上游 raw id）。
 // 原 workbuddy-ai/deepseek-v4.1-flash-sg 当轮不在指纹名单，版本待查（OFF_TAKEN
 // 仍把它与新公开 id 一起当作可关闭思考的同一家族）。两者都可能出现在账号的
 // /v3/config 实时目录里，所以静态表不强行重复列出。
-const CN_MODEL_IDS = Object.freeze({})
+const DEEPSEEK_V41_FLASH_1214 = Object.freeze({
+  id: "deepseek-v4.1-flash-1214",
+  apiId: "deepseek-v4.1-flash",
+  name: "DeepSeek V4.1 Flash 1214",
+  // /v3/config 与旧实时目录出现过的显示名回声（大小写不敏感，比较时 lower）
+  echoNames: Object.freeze(["Deepseek-V4.1-Flash", "deepseek-v4.1-flash"]),
+})
+const CN_MODEL_IDS = Object.freeze({
+  "deepseek-v4.1-flash": DEEPSEEK_V41_FLASH_1214,
+})
 const AI_MODEL_IDS = Object.freeze({
+  "deepseek-v4.1-flash": DEEPSEEK_V41_FLASH_1214,
   "deepseek-v4.1-flash-sg": Object.freeze({
     id: "deepseek-v4.1-flash-1214-sg",
     apiId: "deepseek-v4.1-flash-sg",
@@ -93,7 +108,7 @@ export const SITES = Object.freeze({
     runtime: "local-agent",
     keys: "https://www.workbuddy.cn/profile/keys",
     models: CN_MODELS,
-    // 国服没有公开 id 映射；实时目录 id 原样透传。
+    // 国服 modelIds：deepseek-v4.1-flash 公开成 deepseek-v4.1-flash-1214（apiId 仍是上游 id）。
     modelIds: CN_MODEL_IDS,
     messages: true,
     checkin: true,
