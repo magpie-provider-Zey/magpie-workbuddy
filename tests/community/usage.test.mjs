@@ -327,9 +327,15 @@ test("the credits that run out soonest, for routing to spend first (cdredfox on 
   })
   const auth = { type: "oauth", access: "a", refresh: "r", expires: later(), uid: "u" }
   const u = await usageOf(WorkBuddyAIAuthPlugin, auth)
-  const w = u.windows.find((x) => x.name === "Credits")
-  expect(w.runsOutAt).toBe("2036-10-12T16:39:27.000Z")
-  expect(w.runsOut).toBe(232.4)
+  // each window says only what lapses out of its own credits: the plan's
+  // base (002) on Credits, the Plan Bonus (037) and Bonus Pack (006) on
+  // Extra credits, so the plan's line never shows extra credits' end
+  const plan = u.windows.find((x) => x.name === "Credits")
+  const more = u.windows.find((x) => x.name === "Extra credits")
+  expect(plan.runsOutAt).toBe("2036-10-28T16:40:52.000Z")
+  expect(plan.runsOut).toBe(1000)
+  expect(more.runsOutAt).toBe("2036-10-12T16:39:27.000Z")
+  expect(more.runsOut).toBe(232.4)
   // the lists are asked for as WorkBuddy's client asks: without the codes
   // the API answers 10001 "PackageCodes required"
   expect(bodies.paid).toMatchObject({ PageNumber: 1, PageSize: 200, Status: [0, 3], NeedRenewInfo: true })
@@ -547,13 +553,14 @@ test("split, the plan's window keeps its cycle and each says what lapses", async
   // the plan base's month, so the pace line is the month's
   expect(credits.resetsAt).toBe("2036-10-31T15:59:59.000Z")
   expect(credits.span).toBe(31 * 86400 - 1)
-  expect(extra).toMatchObject({ name: "Extra credits", display: "282 / 2900", aside: true, runsOut: 18.4400035 })
+  expect(extra).toMatchObject({ name: "Extra credits", display: "282 / 2900", aside: true, runsOut: 18.4400035, runsOutAt: "2036-10-29T17:34:42.000Z" })
   expect(extra.resetsAt).toBeUndefined()
   expect(extra.span).toBeUndefined()
-  // the window that stops the account carries the account's soonest lapse,
-  // as routing reads no window set aside (cdredfox on X)
-  expect(credits.runsOut).toBe(18.4400035)
-  expect(credits.runsOutAt).toBe(extra.runsOutAt)
+  // each window says only what lapses out of its own credits: the plan's
+  // window has only the month's slice, which tells no account apart, so it
+  // carries no runsOut; the gift's lapse stays on Extra credits alone
+  expect(credits.runsOut).toBeUndefined()
+  expect(credits.runsOutAt).toBeUndefined()
 })
 
 // jiabubu on Discord (magpie 0.1.2774, workbuddy 0.2.16, a China-site free
@@ -581,10 +588,10 @@ test("extra credits only the detail lists have are a window of their own, set as
   expect(u.windows.slice(0, 2).map((w) => [w.name, w.display, !!w.aside])).toEqual([["Credits", "0 / 500", false], ["Extra credits", "20 / 1300", true]])
   // the soonest to lapse is the activity's, on the window that says them
   expect(u.windows[1]).toMatchObject({ amount: 20, limit: 1300, runsOut: 280, runsOutAt: new Date(on(gift).DeductionEndTime).toISOString() })
-  // and the window that stops the account says it too, as routing reads
-  // none set aside: an account whose extra credits lapse first is spent
-  // first (Kayphoon on Discord)
-  expect(u.windows[0]).toMatchObject({ runsOut: 280, runsOutAt: u.windows[1].runsOutAt })
+  // the plan's window never borrows the extra credits' lapse: its own is
+  // only the month's slice, which runsOutOf leaves out
+  expect(u.windows[0].runsOut).toBeUndefined()
+  expect(u.windows[0].runsOutAt).toBeUndefined()
   // the plan's window keeps its cycle
   expect(u.windows[0].resetsAt).toBe("2036-10-31T15:59:59.000Z")
 

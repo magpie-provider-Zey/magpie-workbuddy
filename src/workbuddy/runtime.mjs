@@ -4586,13 +4586,15 @@ function makePlugin(site) {
             if (ent) return { plan: auth.plan || "Enterprise", windows: await spareFree(site, a, [ent]), signIn: said }
           }
           // when the plan's credits start again (cycleOf), and when the credits
-          // left run out, for routing to spend them first (runsOutOf);
-          // a list that can't be read leaves it unknown, the card stands
+          // left run out (runsOutOf); a list that can't be read leaves it
+          // unknown, the card stands
           //
-          // Split (usageOf), the plan's cycle is the plan window's alone;
-          // the soonest credits to lapse, of any package, stay on the window
-          // that stops the account, as routing reads none set aside, and
-          // the window set aside says its own.
+          // Split (usageOf), the plan's cycle is the plan window's alone, and
+          // each window says only what lapses out of its own credits: the
+          // plan's packages on Credits, every other kind's on Extra credits.
+          // Extra credits are set aside, so routing skips that window, and
+          // the plan's line must not say extra credits are about to be lost
+          // beside a 100% plan (2026-12-21).
           const credits = out.windows.find((w) => w.name === "Credits")
           const extra = out.windows.find((w) => w.name === "Extra credits")
           if (credits) {
@@ -4600,10 +4602,8 @@ function makePlugin(site) {
               const packages = await packagesOf(site, a)
               Object.assign(credits, cycleOf(sum, packages) ?? {})
               const ofPlan = planCodes(sum, site)
-              const stops = extra && !extra.aside ? extra : credits
-              Object.assign(stops, runsOutOf(sum, packages) ?? {})
-              const aside = extra ? (stops === credits ? extra : credits) : null
-              if (aside) Object.assign(aside, runsOutOf(sum, packages, Date.now(), (code) => ofPlan(code) === (aside === credits)) ?? {})
+              Object.assign(credits, runsOutOf(sum, packages, Date.now(), ofPlan) ?? {})
+              if (extra) Object.assign(extra, runsOutOf(sum, packages, Date.now(), (code) => !ofPlan(code)) ?? {})
               // the summary of the plan's credits alone: the extra ones
               // only the detail lists have (listedExtra) are their window,
               // always set aside. Whether WorkBuddy spends them once the
@@ -4615,14 +4615,6 @@ function makePlugin(site) {
                 const { runsOutAt, runsOut, ...counts } = more
                 const w = { ...creditWindow("Extra credits", counts), aside: true, ...(runsOutAt ? { runsOutAt, runsOut } : {}) }
                 out.windows.splice(out.windows.indexOf(credits) + 1, 0, w)
-                // and, as with the split's, the soonest of them to lapse is
-                // the account's too, on the window that stops it: routing
-                // reads none set aside, so an account whose extra credits
-                // expire first went unknown to it (Kayphoon on Discord)
-                const at = runsOutAt ? Date.parse(runsOutAt) : 0
-                const was = credits.runsOutAt ? Date.parse(credits.runsOutAt) : 0
-                if (at > 0 && (!was || at < was)) Object.assign(credits, { runsOutAt, runsOut })
-                else if (at > 0 && at === was) credits.runsOut = (credits.runsOut ?? 0) + runsOut
               }
             } catch {}
           }

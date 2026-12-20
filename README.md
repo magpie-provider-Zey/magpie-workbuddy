@@ -120,7 +120,7 @@
 
 ## 额度
 
-- OAuth 账号（浏览器 / 桌面）读取 `/billing/meter/get-user-resource-summary` 与套餐明细：显示套餐积分 `Credits`、额外积分 `Extra credits`（set aside，仅展示不计入路由占比）、预付积分 `Prepaid credits`；带套餐周期 `resetsAt` 与最早到期批次 `runsOutAt` / `runsOut`，路由优先花即将到期的积分。
+- OAuth 账号（浏览器 / 桌面）读取 `/billing/meter/get-user-resource-summary` 与套餐明细：显示套餐积分 `Credits`、额外积分 `Extra credits`（set aside，仅展示不计入路由占比）、预付积分 `Prepaid credits`；带套餐周期 `resetsAt` 与到期批次 `runsOutAt` / `runsOut`。到期批次按窗口归属：`Credits` 只报套餐积分自己的到期，`Extra credits` 只报额外积分自己的到期，两者互不复制（额外积分窗口 set aside，宿主路由跳过）。
 - 企业账号的 summary 没有套餐时，读取 `/billing/meter/get-enterprise-user-usage` 企业 meter 并显示 `Credits` 窗口。
 - 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。各模型单独的免费窗口（国服窗口 / 国际服 `deepseek` 窗口）各自成卡。
 - API Key 登录：查不到积分，卡片写明 `credits unknown with an API key`，不伪造 0。

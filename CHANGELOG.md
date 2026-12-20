@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 0.1.8-local.20261221-expiring-per-window — 2026-12-21 到期提示按窗口归属
+
+- **问题**：套餐行 `Credits` 显示 `500 / 500`、剩余 100%，提示却写「100 积分 过期于 2026/12/22 11:22:48」——该到期实际属于额外积分 `Extra credits`。旧实现为了让 pace 路由看到到期，把额外积分的到期复制到了 `Credits`。
+- **改动**：`src/workbuddy/runtime.mjs` 的 `usage()` 把 `runsOutOf` 按归属分给各自窗口：`Credits` 只取套餐积分包（`planCodes`），`Extra credits` 只取其余积分包；`listedExtra` 路径不再把额外积分到期合并进 `Credits`。`Credits` 的套餐周期 `resetsAt` 与 `Cycle` 逻辑不变。
+- **取舍**：`Extra credits` 是 set aside 窗口，宿主路由跳过它；移除复制后 pace 路由不再从 `Credits` 读到额外积分的到期（此前那是为路由加的借道）。
+- **文档**：README「额度」段改为说明到期按窗口归属，两个窗口互不复制。
+- **测试**：Node 282 通过 / 0 失败；社区兼容回归 318 通过 / 0 失败；`npm run check` 46 项通过 / 0 失败；doctor 73 通过 / 0 失败；`check-ua` 与 `check-error-codes` 失败 0。
+- **未验证**：未发真实上游请求；卡片 tooltip 的实际显示待重载后目检。
+
 ## 0.1.8-local.20261219-flash-1214 — 2026-12-19 免费版 id 对齐 1214（双区）
 
 - **公开 id**：`workbuddy`（国服）与 `workbuddy-ai`（国际）的免费模型 `deepseek-v4.1-flash` 对外公开为 `deepseek-v4.1-flash-1214`，显示名 `DeepSeek V4.1 Flash 1214`；`apiId` / `api.id` 仍为上游原始 `deepseek-v4.1-flash`，旧 id 保留为请求别名，转发时映射回上游原始 id；与 2026-12-17 指纹判定的 1214 版本对齐。
