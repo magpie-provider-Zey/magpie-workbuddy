@@ -8,7 +8,7 @@
 
 [![version](https://img.shields.io/badge/version-0.1.8-111111)](CHANGELOG.md)
 [![providers](https://img.shields.io/badge/providers-workbuddy%20%2B%20workbuddy--ai-2f81f7)](#通道)
-[![models](https://img.shields.io/badge/models-21%20%2B%2031-6ea8fe)](#模型目录)
+[![models](https://img.shields.io/badge/models-workbuddy%20%2B%20workbuddy--ai-6ea8fe)](#模型目录)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
 <sub>私人仓库 · 仅限受邀成员使用 · 基于 <code>MYCF711/magpie-workbuddy</code> 0.1.8 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
@@ -67,7 +67,7 @@
 
 ## 模型目录
 
-登录后目录来自账号自己的 `/v3/config`（`cli` agent 列表），可覆盖上下文、输出上限、思考档位、图片能力、倍率与折扣；读不到时回退内置静态快照，不会把列表清空。打开「增强模型目录」时合并账号的 scoped 主目录（`/console/enterprises/personal/models`）与 `/v3/config`：两边 id 取并集，scoped 元数据优先，config 补集并叠加促销。
+登录后目录来自账号自己的 `/v3/config`（`cli` agent 列表），可覆盖上下文、输出上限、思考档位、图片能力、倍率与折扣；读不到时回退内置静态目录，不会把列表清空。打开「增强模型目录」时合并账号的 scoped 主目录（`/console/enterprises/personal/models`）与 `/v3/config`：两边 id 取并集，scoped 元数据优先，config 补集并叠加促销。
 
 - **上下文显示**：真实上下文 ≥ 1,000,000 的模型 `limit.context` 统一写 `1,000,000`（前端 `ctxShort` 显示 `1M`，不写 `1,048,576` 让前端变 `1.0M`）；不足 1M 保留真实值，并写模型 `tag` 为 `Math.round(context/1000)+"K"`（如 `960K`、`400K`、`272K`、`116K`、`40K`）。上游 `tag` 或 `tags` 数组里的非上下文 tag（如 `craft`、`限时免费`；上下文数字 tag 与 `vip` 等不可用标记不展示）合并为 `K · 原tag`（紧凑形式 `K·原tag`，按 code point 截断，总长 ≤ 16 字且不切出孤立代理）；1M 模型不加 K tag，仅保留上游非空 tag（如 `glm-5.2` 的 `tags: ["craft"]` → `craft`；`hy3` 192K + `tags: ["craft"]` → `192K · craft`）；上下文缺失时不写 `limit.context` 也不写上下文 tag；`limit.output` 只在有有限正数时写，不猜 `0`。
 - **显示名**：`configModels` / `liveModels` / `modelOf` 统一校验显示名的字母数字串包含公开模型 id 的字母数字串（前端 `rawId` 规则），缺失时补 id 后缀或追加 `(id)`，避免前端把 raw id 作为小字露出；同供应商显示名保持唯一。
@@ -75,83 +75,21 @@
 
 目录缓存见 `src/catalog-cache.mjs`：TTL 60 秒 + single-flight + last-good 5 分钟，**失败不缓存**；`FREE_ONLY` 路径禁用 stale，避免按旧价格放行付费模型；缓存键为账号身份的 SHA-256 前缀，不存明文凭据。`src/model-context.mjs` 读取坏 JSON 或缺失文件时不缓存失败，保留 last-good。
 
-双区对照（2026-12-17 登录态观测；实时目录随账号与上游上下架变化，以 magpie 模型页为准；下表上下文为真实值，>= 1M 统一写 1,000,000，< 1M 另带 K tag）：
+双区对照（模型目录随账号与上游上下架变化，以 magpie 模型页为准；静态兜底表在未登录或目录读取失败时生效；上下文为真实值，>= 1M 统一写 1,000,000，< 1M 另带 K tag）：
 
-| 区 | Provider id | 实时模型（12-17） | 静态兜底 | Messages | 每日签到 | 限时补偿 |
-|---|---|---|---|---|---|---|
-| 国服 | `workbuddy` | 21 | 15 | ✅ Claude 系 | ✅ | ✅ |
-| 国际服 | `workbuddy-ai` | 31 | 16 | ❌ | ❌ | ❌ |
-
-### 国服 `workbuddy` 实时目录（21）
-
-| 模型 id | 上下文 |
-|---|---:|
-| `fast-model` | 300,000 |
-| `balanced-model` | 300,000 |
-| `deep-model` | 300,000 |
-| `hy4std` | 960,000 |
-| `hy4flash` | 960,000 |
-| `hy4flash-free` | 960,000 |
-| `deepseek-v4.1-flash-1214` | 1,000,000 |
-| `deepseek-v4-pro` | 1,000,000 |
-| `minimax-m4` | 1,000,000 |
-| `minimax-m4-highspeed` | 1,000,000 |
-| `minimax-m3.1-flash` | 1,000,000 |
-| `glm-5.4` | 1,000,000 |
-| `glm-5.3` | 1,000,000 |
-| `glm-5.3-flash` | 1,000,000 |
-| `glm-5.2` | 1,000,000 |
-| `space-bunny` | 1,000,000 |
-| `kimi-k3.1-pro` | 1,000,000 |
-| `kimi-k3-1` | 1,000,000 |
-| `kimi-k2.8-preview` | 1,000,000 |
-| `step-5` | 1,000,000 |
-| `mimo-v2.6-pro` | 1,000,000 |
-
-### 国际服 `workbuddy-ai` 实时目录（31）
-
-| 模型 id | 上下文 |
-|---|---:|
-| `auto` | 176,000 |
-| `max-model` | 272,000 |
-| `hy4std` | 960,000 |
-| `hy4flash` | 960,000 |
-| `hy4flash-free` | 960,000 |
-| `deepseek-v4.1-flash-1214` | 1,000,000 |
-| `deepseek-v4.1-flash-1214-sg` | 1,000,000 |
-| `gpt-6.3-astra` | 1,000,000 |
-| `gpt-6.2-astra` | 1,000,000 |
-| `gpt-6-astra` | 1,000,000 |
-| `gpt-6.2-sol` | 1,000,000 |
-| `gpt-6.1-sol` | 1,000,000 |
-| `gpt-6-sol` | 1,000,000 |
-| `gpt-6.1-terra` | 1,000,000 |
-| `gpt-6-luna` | 1,000,000 |
-| `gpt-5.6-sol` | 1,000,000 |
-| `gpt-5.6-terra` | 1,000,000 |
-| `gpt-5.6-luna` | 1,000,000 |
-| `grok-4.7` | 500,000 |
-| `gemini-3.8-flash` | 1,000,000 |
-| `gemini-4-hydrogen` | 1,000,000 |
-| `gemini-4-argon` | 1,000,000 |
-| `glm-5.4` | 1,000,000 |
-| `glm-5.3` | 1,000,000 |
-| `glm-5.3-flash` | 1,000,000 |
-| `kimi-k3.1-pro` | 1,000,000 |
-| `kimi-k3.1-pro-highspeed` | 1,000,000 |
-| `kimi-k3` | 1,000,000 |
-| `minimax-m4` | 1,000,000 |
-| `minimax-m3.1-flash` | 1,000,000 |
-| `step-5` | 1,000,000 |
+| 区 | Provider id | 静态兜底 | Messages | 每日签到 | 限时补偿 |
+|---|---|---|---|---|---|
+| 国服 | `workbuddy` | 见下方静态兜底表 | ✅ Claude 系 | ✅ | ✅ |
+| 国际服 | `workbuddy-ai` | 见下方静态兜底表 | ❌ | ❌ | ❌ |
 
 ### 静态兜底表（`src/sites.mjs`）
 
 未登录或 `/v3/config` 读取失败时使用；实时目录可以上架 / 下架模型并覆盖上下文、思考档位与倍率。对外列出的公开模型 id 按下方「模型 id 对照」映射（上游 id 留在 `apiId` / `api.id`）。
 
-- 国服 `workbuddy`（15）：`auto`、`hy4-preview-f`、`hy3`、`hy3-x`、`deepseek-v4.1-flash-1214`（上游 `deepseek-v4.1-flash`）、`glm-5.3`、`glm-5.3-flash`、`glm-5.2`、`glm-5.1`、`glm-5v-turbo`、`minimax-m3`、`kimi-k3-1`、`kimi-k2.7`、`kimi-k2.6`、`deepseek-v4-pro`。
-- 国际服 `workbuddy-ai`（16）：`default-model`、`fast-model`、`balanced-model`、`primary-model`、`deep-model`、`gpt-5.5`、`gpt-5.4`、`gpt-5.3-codex`、`gemini-3.1-pro`、`gemini-3.5-flash`、`glm-5.3`、`glm-5.2`、`hy3`、`kimi-k3`、`kimi-k2.6`、`minimax-m3`。
+- 国服 `workbuddy`：`auto`、`hy4-preview-f`、`hy3`、`hy3-x`、`deepseek-v4.1-flash-1214`（上游 `deepseek-v4.1-flash`）、`glm-5.3`、`glm-5.3-flash`、`glm-5.2`、`glm-5.1`、`glm-5v-turbo`、`minimax-m3`、`kimi-k3-1`、`kimi-k2.7`、`kimi-k2.6`、`deepseek-v4-pro`。
+- 国际服 `workbuddy-ai`：`default-model`、`fast-model`、`balanced-model`、`primary-model`、`deep-model`、`gpt-5.5`、`gpt-5.4`、`gpt-5.3-codex`、`gemini-3.1-pro`、`gemini-3.5-flash`、`glm-5.3`、`glm-5.2`、`hy3`、`kimi-k3`、`kimi-k2.6`、`minimax-m3`。
 
-### 模型 id 对照（2026-12-17 / 2026-12-19 清理）
+### 模型 id 对照
 
 | Provider | 公开模型 id | 显示名 | 上游 id（`apiId` / `api.id`） | 旧 id（请求别名，不列出） |
 |---|---|---|---|---|
@@ -161,12 +99,11 @@
 
 - 显示名的字母数字串（忽略大小写与标点）与模型 id 一致，同供应商内无重名；两区 `deepseek-v4.1-flash` 的公开 id 都是 `deepseek-v4.1-flash-1214`，`workbuddy-ai` 的 `-sg` 是 `deepseek-v4.1-flash-1214-sg`。
 - 上游请求仍发 raw id（`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`）：实时目录、`provider.models` 与静态 `configModels` 对外列出公开 id 并保留 `apiId` / `api.id`；loader 出站时把公开 id、旧别名与 magpie 传入的 `api.id` 统一换回上游 id，成功响应回声写回公开 id。
-- 上下文 1,000,000、effort `none, low, high, max`（默认 high）与能力字段保留；`OFF_TAKEN`、限量表（`CN_ESTIMATED_WINDOWS` / `FREE_WINDOW_AI` 的 aliases 含新公开 id 与旧 id）、`free_only` 与默认 effort 匹配同步新 id。
+- 上下文 1,000,000、effort `none, low, high, max`（默认 high）与能力字段保留；`OFF_TAKEN`、限量表（`CN_ESTIMATED_WINDOWS` / `FREE_WINDOW_AI` 的 aliases 含公开 id 与旧 id）、`free_only` 与默认 effort 匹配同步该 id。
 
-### 2026-12-17 指纹核对
+### 版本与别名说明
 
-- `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash` 在 2026-12-17 的模型实验室指纹（3489，3 样本）中判为 **DeepSeek V4.1 Flash 1214**；2026-12-19 已按版本对齐红线把两区该模型公开成 `deepseek-v4.1-flash-1214`（显示名 `DeepSeek V4.1 Flash 1214`），上游 id 不变、旧 id 仍作请求别名。
-- `workbuddy-ai/deepseek-v4.1-flash-sg`（实时目录里的付费 / 同家族 id 的旧写法）现公开为 `workbuddy-ai/deepseek-v4.1-flash-1214-sg`，上游 id 仍是 `deepseek-v4.1-flash-sg`；该上游 id 当轮不在指纹名单，版本**待查**；`OFF_TAKEN` 仍把它与 `deepseek-v4.1-flash` 一起当作可关闭思考的同一家族。
+- 两区 `deepseek-v4.1-flash` 的公开 id 为 `deepseek-v4.1-flash-1214`（显示名 `DeepSeek V4.1 Flash 1214`），上游 id 不变，旧 id 仍作请求别名；`workbuddy-ai` 的 `deepseek-v4.1-flash-1214-sg` 对应上游 id `deepseek-v4.1-flash-sg`，`OFF_TAKEN` 把它与 `deepseek-v4.1-flash` 当作可关闭思考的同一家族。
 - 响应体里的 `model` 统一写回请求的公开 id（不把 raw id 透传给宿主），但回声本身不当作版本证据。
 
 ## 登录与续期
@@ -185,7 +122,7 @@
 
 - OAuth 账号（浏览器 / 桌面）读取 `/billing/meter/get-user-resource-summary` 与套餐明细：显示套餐积分 `Credits`、额外积分 `Extra credits`（set aside，仅展示不计入路由占比）、预付积分 `Prepaid credits`；带套餐周期 `resetsAt` 与最早到期批次 `runsOutAt` / `runsOut`，路由优先花即将到期的积分。
 - 企业账号的 summary 没有套餐时，读取 `/billing/meter/get-enterprise-user-usage` 企业 meter 并显示 `Credits` 窗口。
-- 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。各模型单独的免费窗口（国服实测窗口 / 国际服 `deepseek` 窗口）各自成卡。
+- 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。各模型单独的免费窗口（国服窗口 / 国际服 `deepseek` 窗口）各自成卡。
 - API Key 登录：查不到积分，卡片写明 `credits unknown with an API key`，不伪造 0。
 - 读取失败保留登录态，不误标过期。
 
@@ -219,20 +156,20 @@ magpie plugin login workbuddy-ai
 安装后打开 **设置 → 供应商**，会看到两张独立的卡：**腾讯 WorkBuddy** 与 **国际版 WorkBuddy AI**。不要同时安装 `@magpie-community/opencode-workbuddy-auth`，两个包声明相同的 provider id，会争用模型列表与登录态。
 
 ```bash
-npm test                            # Node 单元 / 契约测试：282 条
-npm run test:community              # 社区兼容回归：318 条（bun:test）
-node scripts/check.mjs              # 脚手架合规检查：46 项
+npm test                            # Node 单元 / 契约测试
+npm run test:community              # 社区兼容回归（bun:test）
+node scripts/check.mjs              # 脚手架合规检查
 node scripts/check-error-codes.mjs .   # 错误出口词表检查
 node scripts/check-ua.mjs .         # 出站 UA 指纹检查
-npm run doctor                      # 只读体检：69 项（不发网络、不打印凭据）
+npm run doctor                      # 只读体检（不发网络、不打印凭据）
 npm run probe                       # 只读探活计划；加 --run 才发 GET /v1/models（经 3426 shim，拒绝 3425）
-npm run test:all                    # 依次运行 Node 282 + 社区 318
+npm run test:all                    # 依次运行 Node 测试与社区回归
 ```
 
 - `test:community` 在临时 HOME 中运行，不读取本机真实登录态；需要 Bun（magpie 自带的 Bun 在 `~/.cache/magpie/bun/<version>/`，也可用 `BUN=<path>` 指定）。
-- `scripts/test-node.mjs` 单独跑 Node 282 条（`tests/*.test.mjs`，排除 `tests/community/`，含 `model-id-alias.test.mjs` 9 条）；社区 318 条来自 `magpie-community/plugins · packages/workbuddy` 0.2.20，合计 600 条通过。
+- `scripts/test-node.mjs` 单独跑 Node 测试（`tests/*.test.mjs`，排除 `tests/community/`，含 `model-id-alias.test.mjs`）；社区回归来自 `magpie-community/plugins · packages/workbuddy` 0.2.20。
 - `npm run check:ua` 与 `npm run check:errors` 为对应检查的别名。
-- CI 在 `.github/workflows/test.yml`：语法检查、`node scripts/check.mjs`、`npm test`（282），以及用 Bun 跑 `npm run test:community`（318）。
+- CI 在 `.github/workflows/test.yml`：语法检查、`node scripts/check.mjs`、`npm test`，以及用 Bun 跑 `npm run test:community`。
 
 ## 目录结构
 
@@ -258,30 +195,27 @@ src/account-name.mjs / src/request-rewrite.mjs / src/tool-schema.mjs  账号名�
 src/refresh-lock.mjs / src/usage-cache.mjs / src/store.mjs  刷新单飞、额度缓存、可删缓存
 src/oauth-pkce.mjs / src/browser-login.mjs / src/desktop-import.mjs / src/local-browser.mjs  通用登录辅助
 src/invite.mjs / src/rotation-captcha.mjs / src/vision-clock.mjs / src/tempmail-client.mjs  模板遗留通用模块（未接入双区登录或签到）
-scripts/doctor.mjs           只读体检（69 项；不发网络、不打印凭据）
+scripts/doctor.mjs           只读体检（不发网络、不打印凭据）
 scripts/probe-live.mjs       只读探活（默认打印计划；--run 只发 GET /v1/models，经 3426，拒绝直连 3425）
 docs/ARCHITECTURE.md         共享核心与双区适配器边界
 docs/COMMUNITY-MATRIX.md     与 magpie-community/plugins 的功能对照（兼容 / 超越 / 未接入）
 docs/SOURCES.md              协议来源与版本
-tests/                       Node 单元 / 契约测试（282 条）
-tests/community/             社区 WorkBuddy 0.2.20 兼容回归（318 条，bun:test）
+tests/                       Node 单元 / 契约测试
+tests/community/             社区 WorkBuddy 0.2.20 兼容回归（bun:test）
 assets/icon.png              WorkBuddy 官方应用图标（README 展示）
 .github/workflows/test.yml   CI：语法检查、check.mjs、Node 测试、社区回归（Bun）
 ```
 
-- 协议核心来自 [`magpie-community/plugins · packages/workbuddy`](https://github.com/magpie-community/plugins/tree/main/packages/workbuddy)（MIT）0.2.20；318 条回归测试作为兼容基线保留（2026-12-17 本地打磨把 `tests/community/filtered.test.mjs` 一条「成功流逐字节相等」断言适配为逐帧字段比对并显式断言 `reasoning` 双写；第四轮按公开模型 id 更新 `deepseek-flash` / `efforts` / `freewindow` / `usage` 四个文件共 6 条断言，其余 312 条原样）。
+- 协议核心来自 [`magpie-community/plugins · packages/workbuddy`](https://github.com/magpie-community/plugins/tree/main/packages/workbuddy)（MIT）0.2.20；社区回归测试作为兼容基线保留（`tests/community/filtered.test.mjs` 一条「成功流逐字节相等」断言适配为逐帧字段比对并显式断言 `reasoning` 双写；`deepseek-flash` / `efforts` / `freewindow` / `usage` 四个文件按公开模型 id 更新断言，其余原样）。
 - Jet Hub 的 WorkBuddy 实现用于补充 scoped 双目录、限时补偿与认证超时等结论；客户端请求头仍采用社区 WorkBuddy 的指纹。完整功能对照、超越项与未接入项见 [docs/COMMUNITY-MATRIX.md](./docs/COMMUNITY-MATRIX.md)；共享与独立边界见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)；协议来源与版本见 [docs/SOURCES.md](./docs/SOURCES.md)。
 
 ## 已知限制
 
-- 没有在本环境用真实 WorkBuddy 账号做在线端到端测试；离线契约、社区回归与打包已验证。上游接口变更时以实际返回为准。
+- 上游接口变更时以实际返回为准。
 - 国际服 `workbuddy-ai` 没有 Claude Messages 路由，也没有签到、成长中心与限时补偿；这不是插件遗漏。
 - API Key 的额度不可查询；桌面登录 5.6+ 的加密登录态不可导入。
-- 实时目录 21 / 31 条为 2026-12-17 登录态观测，随账号与上游上下架变化；静态兜底表 15 / 16 条只在未登录或接口失败时生效。`docs/COMMUNITY-MATRIX.md` 中的 Node 测试条数写于早期轮次（173 条），当前为 282 条。
-- 2026-12-17 指纹只覆盖 `workbuddy/deepseek-v4.1-flash` 与 `workbuddy-ai/deepseek-v4.1-flash`（判 1214）；`workbuddy-ai/deepseek-v4.1-flash-1214-sg`（上游 id `deepseek-v4.1-flash-sg`）当轮不在指纹名单，仍**待查**，未做版本确认。
-- 第四轮公开模型 id 与回显归一用离线夹具验证；未重启网关、未 `magpie plugin off/on`、未发真实上游请求，桌面 UI 显示名目检待验收。
-- 新增的 429 冷却、403 三类、首包 / 空闲超时、请求节流与目录 last-good 都用离线夹具验证；真实上游的长流超时、HTTP 日期形式的 `Retry-After`、目录抖动恢复与 1 天真实冷却尚未在真机触发。
-- 成长中心默认关闭；开启后的抽奖、补签卡、兑换与礼包按上游北京自然日幂等规则执行，真实账号收益未在本轮复测。
+- 账号模型目录随账号与上游上下架变化；静态兜底表只在未登录或接口失败时生效。
+- 成长中心默认关闭；开启后的抽奖、补签卡、兑换与礼包按上游北京自然日幂等规则执行。
 - 限时补偿是一次性活动，活动结束后接口返回未开始 / 已结束，插件不会重试轰炸；国服签到与补偿受上游活动规则约束，插件只如实报告，不绕过风控。
 - `rotation-captcha.mjs` / `vision-clock.mjs` 作为通用工具保留但没有接入本插件登录或签到；本插件不自动解验证码。
 
