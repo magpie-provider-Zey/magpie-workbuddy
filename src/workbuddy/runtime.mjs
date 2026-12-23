@@ -174,6 +174,15 @@ function domainOf(site, a) {
   return a.domain || new URL(api(site)).host
 }
 
+// atMs reads an expiry WorkBuddy gave as epoch ms, or as seconds (a ten
+// digit value): both come back as ms, 0 when absent or unreadable.
+function atMs(v) {
+  if (typeof v !== "number" && typeof v !== "string") return 0
+  const n = Number(v)
+  if (!(n > 0)) return 0
+  return n < 1e12 ? n * 1000 : n
+}
+
 // merge takes a token WorkBuddy gave (sign-in or refresh) into the
 // stored sign-in, times given as at-ms or in-seconds.
 function merge(a, got) {
@@ -182,9 +191,11 @@ function merge(a, got) {
   if (got.refreshToken) out.refresh = got.refreshToken
   if (got.domain) out.domain = got.domain
   if (got.tokenType) out.tokenType = got.tokenType
-  if (got.expiresAt > 0) out.expires = got.expiresAt
+  const expiresAt = atMs(got.expiresAt)
+  if (expiresAt > 0) out.expires = expiresAt
   else if (got.expiresIn > 0) out.expires = now + got.expiresIn * 1000
-  if (got.refreshExpiresAt > 0) out.refreshExpiresAt = got.refreshExpiresAt
+  const refreshExpiresAt = atMs(got.refreshExpiresAt)
+  if (refreshExpiresAt > 0) out.refreshExpiresAt = refreshExpiresAt
   else if (got.refreshExpiresIn > 0) out.refreshExpiresAt = now + got.refreshExpiresIn * 1000
   return out
 }
@@ -206,10 +217,54 @@ function refreshable(a) {
 
 // renew spends a's refresh token, once: those who come while it runs, or
 // within KEEP_RENEWED_MS of it, get what it gave. save keeps the result.
-function renew(site, a, save) {
+// client is the host's client: its auth.lock, when the host offers one,
+// holds the account's renewal lock and hands the sign-in as saved now.
+// magpie's lock is always taken before this process's single-flight
+// (renewOnce), never inside it: magpie's own renewal (auth.refresh) holds
+// the lock and awaits this process's single-flight, so a request that took
+// the single-flight first and then waited on magpie's lock would wait
+// forever (qoder's inLock comment has the same rule).
+// Without a lock (OpenCode, or an old magpie whose lock stub never calls
+// fn) the old path runs: single-flight in this process alone.
+function renew(site, a, save, client) {
   const key = site.id + "\n" + a.refresh
   const done = renewed.get(key)
   if (done && Date.now() - done.at < KEEP_RENEWED_MS) return Promise.resolve(merged(a, done.next))
+  const take = client?.auth?.lock
+  if (typeof take !== "function") return renewOnce(site, a, save, key, undefined)
+  return (async () => {
+    let ran = false
+    let out
+    try {
+      await take.call(client.auth, { path: { id: site.id } }, async (held) => {
+        ran = true
+        out = await renewOnce(site, a, save, key, held)
+      })
+    } catch (e) {
+      if (ran) throw e
+      // the lock failed before fn ran: the refresh token is spent once, so
+      // no renewal is tried outside the lock (plugins#2156); the sign-in is
+      // kept for a later try
+      throw Object.assign(new Error(`renewal lock not taken (${redactText(e?.said ?? e?.message ?? e)}); not renewed this time, the sign-in is kept`), { locked: true })
+    }
+    if (ran) return out
+    // the lock was offered but never called fn (an old magpie's stub): the
+    // old path, as if there were no lock
+    return renewOnce(site, a, save, key, undefined)
+  })()
+}
+
+// renewOnce is the work under magpie's lock (held is the sign-in as stored
+// now) or without one (held undefined): take a sign-in another host renewed
+// meanwhile, else spend a's refresh token once for everyone waiting.
+function renewOnce(site, a, save, key, held) {
+  if (held !== undefined) {
+    const b = heldNewer(a, held)
+    if (b !== a) {
+      rememberRenewed(key, b)
+      return Promise.resolve(b)
+    }
+  }
   let r = renewing.get(key)
   if (!r) {
     r = (async () => {
@@ -221,18 +276,38 @@ function renew(site, a, save) {
       }, {})
       if (!got?.accessToken) throw Object.assign(new Error("WorkBuddy gave no refreshed token"), { bare: true })
       const next = merge(a, got)
-      renewed.set(key, { next, at: Date.now() })
-      // The replay table is a cache, not a history: drop expired entries
-      // and keep a hard bound so a long-lived host cannot grow one row per
-      // rotated refresh token forever.
-      for (const [k, v] of renewed) if (Date.now() - v.at >= KEEP_RENEWED_MS) renewed.delete(k)
-      if (renewed.size > 256) renewed.delete(renewed.keys().next().value)
+      rememberRenewed(key, next)
       await save?.(next)
       return next
     })().finally(() => renewing.delete(key))
     renewing.set(key, r)
   }
-  return r.then((next) => merged(a, next))
+  return r
+}
+
+// rememberRenewed keeps what a refresh of key gave, bounded and swept like
+// the replay table it is.
+function rememberRenewed(key, next) {
+  renewed.set(key, { next, at: Date.now() })
+  for (const [k, v] of renewed) if (Date.now() - v.at >= KEEP_RENEWED_MS) renewed.delete(k)
+  if (renewed.size > 256) renewed.delete(renewed.keys().next().value)
+}
+
+// heldNewer is a, or the sign-in magpie's renewal lock found saved (held)
+// when it is this account's and expires later than a: another host's
+// renewal, taken as is rather than spending a's refresh token again. A
+// stored record that expires earlier than a is not adopted: a's refresh
+// may have saved nothing (auth.set failed) while the store still holds the
+// record before it, and adopting that old sign-in would send its spent
+// access token again.
+function heldNewer(a, held) {
+  if (held?.type !== "oauth" || !held.access) return a
+  if (held.uid && a.uid && held.uid !== a.uid) return a
+  const sameTokens = held.access === a.access && (!held.refresh || held.refresh === a.refresh)
+  if (sameTokens) return a
+  const heldExpires = Number(held.expires) || 0
+  const aExpires = Number(a.expires) || 0
+  return heldExpires > aExpires ? { ...a, ...held } : a
 }
 
 // merged is a with the tokens another's refresh gave over it.
@@ -258,7 +333,7 @@ async function fresh(site, client, a) {
       try {
         await client?.auth?.set?.({ path: { id: site.id }, body: next })
       } catch {}
-    })
+    }, client)
   } catch (e) {
     if (a.access) return a
     if (e?.bare) throw e
@@ -269,14 +344,14 @@ async function fresh(site, client, a) {
 // refreshed is what magpie's auth.refresh gives for a browser sign-in:
 // the fields a refresh changed, nothing when there's nothing to renew.
 // magpie saves them itself.
-async function refreshed(site, auth) {
+async function refreshed(site, auth, client) {
   if (auth?.type !== "oauth" || auth.source === "desktop" || !auth.access || !auth.refresh) return undefined
   // a refresh token that has ended is said plainly, never as signIn
   // "expired": the built-in never marked a WorkBuddy account
   if (!refreshable(auth)) throw new Error("this WorkBuddy account is signed out; sign in again")
   let next
   try {
-    next = await renew(site, auth)
+    next = await renew(site, auth, undefined, client)
   } catch (e) {
     if (e?.bare) throw e
     throw new Error(`WorkBuddy token refresh: ${redactText(e?.said ?? e?.message ?? e)}`)
@@ -1784,11 +1859,13 @@ function readDesktop(site) {
     if (typeof t.accessToken !== "string" || !t.accessToken || !f?.account?.uid) return null
     const now = Date.now()
     const acct = f.account
+    const expiresAt = atMs(t.expiresAt)
+    const refreshExpiresAt = atMs(t.refreshExpiresAt)
     return {
       access: t.accessToken,
       refresh: typeof t.refreshToken === "string" ? t.refreshToken : "",
-      expires: t.expiresAt > 0 ? t.expiresAt : t.expiresIn > 0 ? now + t.expiresIn * 1000 : 0,
-      refreshExpiresAt: t.refreshExpiresAt > 0 ? t.refreshExpiresAt : t.refreshExpiresIn > 0 ? now + t.refreshExpiresIn * 1000 : 0,
+      expires: expiresAt > 0 ? expiresAt : t.expiresIn > 0 ? now + t.expiresIn * 1000 : 0,
+      refreshExpiresAt: refreshExpiresAt > 0 ? refreshExpiresAt : t.refreshExpiresIn > 0 ? now + t.refreshExpiresIn * 1000 : 0,
       domain: typeof t.domain === "string" ? t.domain : "",
       tokenType: typeof t.tokenType === "string" ? t.tokenType : "",
       uid: acct.uid,
@@ -2007,7 +2084,7 @@ async function reissued(site, client, getAuth, a, began) {
       try {
         await client?.auth?.set?.({ path: { id: site.id }, body: n })
       } catch {}
-    })
+    }, client)
     return next.access !== a.access ? { a: next } : { why: "renewing it gave the same token", kind: "unknown" }
   } catch (e) {
     if (refreshRefused(e)) {
@@ -2988,14 +3065,44 @@ function enterpriseUsageOf(u) {
 // magpie-community/plugins#138, hheei). Counted, the window at 100% put
 // the account last, and behind every other, for its free models too. A
 // model free only some hours (a night promotion) is not free here, as in
-// the list (priceOf). A list that can't be read leaves the windows as they
-// are: every model counted, as before.
-async function spareFree(site, a, windows) {
+// the list (priceOf). cached is the account's catalogue in the plugin's
+// cache (a usage read reuses it, not asking /v3/config again); load reads
+// the list when the cache has none, or throws. What the last readable list
+// said is kept in seen per account: a read that fails falls back to it, so
+// a transient /v3/config failure doesn't count free models as paid. With
+// neither, every model is counted, as before.
+async function spareFree(site, a, windows, { cached, load, seen } = {}) {
   if (!windows.length) return windows
+  const key = accountKeyOf(site, a)
+  const idsOf = (models) => (Array.isArray(models) ? models : []).filter((m) => m?.free).map((m) => m.id).filter(Boolean)
   let free = []
-  try {
-    free = (await liveModels(site, a)).filter((m) => m.free).map((m) => m.id)
-  } catch {}
+  let got = false
+  const hit = cached?.()
+  if (Array.isArray(hit?.models)) {
+    got = true
+    free = idsOf(hit.models)
+  } else if (typeof load === "function") {
+    try {
+      const models = await load()
+      if (Array.isArray(models)) {
+        got = true
+        free = idsOf(models)
+      }
+    } catch {}
+  } else {
+    try {
+      free = idsOf(await liveModels(site, a))
+      got = true
+    } catch {}
+  }
+  if (got) {
+    if (free.length) {
+      seen?.set(key, free)
+      if (seen && seen.size > 64) seen.delete(seen.keys().next().value)
+    } else seen?.delete(key)
+  } else if (seen?.has(key)) {
+    free = seen.get(key)
+  }
   if (free.length) for (const w of windows) w.notModels = free
   return windows
 }
@@ -4038,6 +4145,18 @@ function makePlugin(site) {
   const gate = createRequestGate()
   const catalogCache = createCatalogCache()
   const cacheKey = (a) => accountKeyOf(site, a)
+  // lastFree is the free model ids the account's last readable catalogue
+  // named, for spareFree when a usage read's list can't be read.
+  const lastFree = new Map()
+  // spare is spareFree with this instance's cache: the account's catalogue
+  // already in catalogCache is used as is (no /v3/config call), else it is
+  // read once with the usual TTL/last-good and kept, so a later list the
+  // usage read can't get falls back to those free ids.
+  const spare = (a, windows) => spareFree(site, a, windows, {
+    cached: () => catalogCache.peek(cacheKey(a)),
+    load: () => listed(a),
+    seen: lastFree,
+  })
   // listed is the account's live list: TTL + single-flight + last-good on
   // failure (never cached); allowStale=false for the FREE_ONLY gate so a stale
   // price can never let a paid model through.
@@ -4195,7 +4314,7 @@ function makePlugin(site) {
       // which doesn't call this. Desktop's sign-in has no expiry stored
       // and is renewed as before.
       refreshLead: LEAD_MS,
-      refresh: (auth) => refreshed(site, auth),
+      refresh: (auth) => refreshed(site, auth, client),
       // the account's daily check-in: magpie can run it once a day per
       // account, when its WorkBuddy check-in switch is on; the button in
       // Settings asks right away. China's meter only: the AI build has no
@@ -4583,7 +4702,7 @@ function makePlugin(site) {
             try {
               ent = enterpriseUsageOf(await meter(site, a, "/billing/meter/get-enterprise-user-usage"))
             } catch {}
-            if (ent) return { plan: auth.plan || "Enterprise", windows: await spareFree(site, a, [ent]), signIn: said }
+            if (ent) return { plan: auth.plan || "Enterprise", windows: await spare(a, [ent]), signIn: said }
           }
           // when the plan's credits start again (cycleOf), and when the credits
           // left run out (runsOutOf); a list that can't be read leaves it
@@ -4618,7 +4737,7 @@ function makePlugin(site) {
               }
             } catch {}
           }
-          await spareFree(site, a, out.windows)
+          await spare(a, out.windows)
           // each measured model's own window, which the credit meter above
           // does not show: what actually refuses a chat long before the
           // credits are spent. WorkBuddy AI has one (deepseek, 1e8, ten days
@@ -4782,4 +4901,4 @@ async function explained(res) {
 export { SITES, makePlugin }
 
 // for tests
-export const _internal = { makePlugin, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, limitOf, normalizeContext, modelTagOf, displayNameOf, isModelAvailable, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }
+export const _internal = { makePlugin, atMs, merge, spareFree, heldNewer, refreshed, renew, readDesktop, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, limitOf, normalizeContext, modelTagOf, displayNameOf, isModelAvailable, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }

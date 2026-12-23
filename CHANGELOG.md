@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 0.1.8-local.20261223-refresh-lock-cache — 2026-12-23 续期锁 / 秒级时间戳 / 免费模型回退
+
+- **秒级时间戳归一**：`src/workbuddy/runtime.mjs` 新增 `atMs`；`merge`（登录 / 续期给的 `expiresAt`、`refreshExpiresAt`）与 `readDesktop`（桌面登录文件里同名字段）遇到 `< 1e12` 的秒级值按 ×1000 读成毫秒，毫秒级保持原样，缺失或不可读按 0 走 `expiresIn` / `refreshExpiresIn` 旧路。
+- **spareFree 用缓存并失败回退**：`spareFree` 优先用插件目录缓存（`catalogCache.peek`）里账号已有的模型列表，不额外请求 `/v3/config`；缓存没有时读一次该实例的目录缓存（`listed`），读不到时回退该账号上次读到的免费模型 id 表（`lastFree`），短暂 `/v3/config` 失败不把免费模型算成计费；读到没有免费模型的列表会清掉旧表。`usage()` 的两处 `notModels` 都走这个入口。
+- **续期接 `client.auth.lock`**：`renew` 在宿主提供 `client.auth.lock` 时先拿宿主的账号续期锁（再进进程内单飞 `renewOnce`），与 qoder 的安全顺序一致，宿主持锁调 `auth.refresh` 时不会和先到、等锁的请求互相死等；锁回调里拿到当前存储的登录态：同账号、过期更晚的登录态（别的进程已轮换）直接采用并记入回放表，不花一次性 refresh token，过期更早的旧记录或同 token 不反向采用；锁执行前就失败时不续期、保留登录态（`fresh` 有旧 access token 时继续用，`auth.refresh` 抛出带 `renewal lock not taken` 的文案且不标 `expired`），锁的 `fn` 没跑（旧 magpie 的空壳 lock）或无 `lock` 的宿主（OpenCode）仍走进程内单飞旧路。`refreshed` / `reissued` / `fresh` 透传 `client`。
+- **测试**：新增 `tests/runtime-refresh-catalog.test.mjs` 11 项（秒级 / 毫秒级时间戳、桌面登录文件秒级时间戳、spareFree 缓存命中、失败回退与清旧表、使用缓存不重复请求 `/v3/config`、持锁采用另一进程结果、锁失败不调上游、`auth.refresh` 锁失败文案、无 lock 与空壳 lock 旧路、`heldNewer` 仅采用更晚过期、持锁调 `auth.refresh` 时等锁请求不死等）。
+- **文档**：README「登录与续期」「额度」补上述行为说明。
+- **版本**：延续本仓库做法，`package.json` 版本保持 `0.1.8`，仅新增本节标题。
+- **未验证**：未发真实上游请求；真实多宿主并发续期与宿主 `auth.lock` 卡死场景未在实机复现。
+
 ## 0.1.8-local.20261221-expiring-per-window — 2026-12-21 到期提示按窗口归属
 
 - **问题**：套餐行 `Credits` 显示 `500 / 500`、剩余 100%，提示却写「100 积分 过期于 2026/12/22 11:22:48」——该到期实际属于额外积分 `Extra credits`。旧实现为了让 pace 路由看到到期，把额外积分的到期复制到了 `Credits`。

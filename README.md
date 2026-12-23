@@ -115,14 +115,14 @@
 3. **API Key**：在站点 `/profile/keys` 创建；插件按官方 CLI 的方式同时发送 `X-API-Key` 与 `Authorization: Bearer`。API Key 只用于推理，查不到积分余额（WorkBuddy 自身客户端的限制），卡片不会伪造 0。
 
 - 账号按 `uid` 区分，同一账号重复登录是替换，不会生成重复卡片；企业 / 团队账号在登录页选择团队后保留企业 id，同一人的个人号与企业号显示为两张卡。
-- **自动续期**：访问令牌到期前 60 秒内，请求前先刷新；到期前 5 分钟 magpie 调用 `auth.refresh`（`refreshLead: 300000`）。一次性 `refresh_token` 全程单飞：请求前、额度前与 `auth.refresh` 共用同一把锁，并发等待者合并成一次请求；刷新结果按合并语义返回，失败不误标账号。API Key 不续期。
+- **自动续期**：访问令牌到期前 60 秒内，请求前先刷新；到期前 5 分钟 magpie 调用 `auth.refresh`（`refreshLead: 300000`）。一次性 `refresh_token` 全程单飞：请求前、额度前与 `auth.refresh` 共用同一把锁，并发等待者合并成一次请求；刷新结果按合并语义返回，失败不误标账号。API Key 不续期。宿主提供 `client.auth.lock` 时续期先拿该账号的续期锁（再进进程内单飞）：锁回调里重读存储，别的进程已轮换且过期更晚的登录态直接采用，不重新花 refresh token；锁执行前就失败时本次不续期、保留登录态等下次再试（一次性 refresh token 在锁外重发会吊销登录）。没有该锁的宿主（OpenCode、旧版 magpie）仍按进程内单飞续期。前后端返回的秒级时间戳与登录文件里的秒级 `expiresAt` / `refreshExpiresAt` 都按毫秒读入。
 - 额度读取遇到 401 会尝试续期一次并重放；续期失败时保留登录状态并按上游提示报告原因。登录失效的 401 通过 `X-Magpie-Sign-In` 头通知宿主。
 
 ## 额度
 
 - OAuth 账号（浏览器 / 桌面）读取 `/billing/meter/get-user-resource-summary` 与套餐明细：显示套餐积分 `Credits`、额外积分 `Extra credits`（set aside，仅展示不计入路由占比）、预付积分 `Prepaid credits`；带套餐周期 `resetsAt` 与到期批次 `runsOutAt` / `runsOut`。到期批次按窗口归属：`Credits` 只报套餐积分自己的到期，`Extra credits` 只报额外积分自己的到期，两者互不复制（额外积分窗口 set aside，宿主路由跳过）。
 - 企业账号的 summary 没有套餐时，读取 `/billing/meter/get-enterprise-user-usage` 企业 meter 并显示 `Credits` 窗口。
-- 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。各模型单独的免费窗口（国服窗口 / 国际服 `deepseek` 窗口）各自成卡。
+- 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。各模型单独的免费窗口（国服窗口 / 国际服 `deepseek` 窗口）各自成卡。额度读数里的 `notModels`（不占积分的免费模型）优先复用插件目录缓存，不额外请求 `/v3/config`；目录读不到时回退该账号上次读到的免费模型表，短暂故障不把免费模型算成计费。
 - API Key 登录：查不到积分，卡片写明 `credits unknown with an API key`，不伪造 0。
 - 读取失败保留登录态，不误标过期。
 
