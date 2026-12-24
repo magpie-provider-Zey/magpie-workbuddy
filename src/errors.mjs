@@ -10,6 +10,9 @@
 import { redactText } from "./redact.mjs"
 
 export const KIND_HEADER = "X-WorkBuddy-Error-Kind"
+// x-magpie-error-model：实际发往上游的模型 id（公开 id 映射后是 raw id），
+// 每个非 2xx 响应都带；JSON 错误体再补顶层 model 与 error.model（已有不动）。
+export const ERROR_MODEL_HEADER = "x-magpie-error-model"
 
 export const CODES = Object.freeze({
   sessionExpired: "session_expired",
@@ -203,12 +206,54 @@ function jsonResponse(status, payload, headers = {}) {
   })
 }
 
+/**
+ * withErrorModel 给一个非 2xx 响应带上模型归属：响应头 x-magpie-error-model 写
+ * 实际发往上游的模型 id；body 为 true 且正文是 JSON 对象时，补顶层 model 与
+ * error.model（上游已有则不动）。body 为 false 时只加头，正文逐字保留（上游
+ * 400 的 tooLong 判据靠正文原文）。
+ */
+export async function withErrorModel(res, model = "", { body = true } = {}) {
+  const id = typeof model === "string" ? model.trim() : ""
+  if (!res || res.status < 400 || !id) return res
+  if (!body) {
+    const headers = new Headers(res.headers)
+    if (!headers.get(ERROR_MODEL_HEADER)) headers.set(ERROR_MODEL_HEADER, id)
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  }
+  let text
+  try {
+    text = await res.text()
+  } catch {
+    return res
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    parsed = undefined
+  }
+  const headers = new Headers(res.headers)
+  headers.delete("content-length")
+  headers.delete("content-encoding")
+  if (!headers.get(ERROR_MODEL_HEADER)) headers.set(ERROR_MODEL_HEADER, id)
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return new Response(text, { status: res.status, statusText: res.statusText, headers })
+  }
+  if (parsed.model === undefined) parsed.model = id
+  if (parsed.error && typeof parsed.error === "object" && !Array.isArray(parsed.error) && parsed.error.model === undefined) {
+    parsed.error.model = id
+  }
+  if (!headers.get("content-type")) headers.set("content-type", "application/json; charset=utf-8")
+  return new Response(JSON.stringify(parsed), { status: res.status, statusText: res.statusText, headers })
+}
+
 /** 本地冷却期内的阻断响应：不发上游，带 Retry-After 与中文提示。 */
-export function cooldownResponse(site, block = {}) {
+export function cooldownResponse(site, block = {}, { model = "" } = {}) {
   const retryAfterSec = Math.max(1, Math.ceil(Number(block.retryAfterMs ?? 0) / 1000))
   const risk = block.kind === "risk_control"
   const status = risk ? 503 : 429
   const kind = risk ? "risk_control" : "rate_limit"
+  const id = typeof model === "string" ? model.trim() : ""
   const message = risk
     ? `${site?.name ?? "WorkBuddy"} 账号处于风控冷却，请 ${retryAfterSec} 秒后再试`
     : `${site?.name ?? "WorkBuddy"} 账号处于限流冷却，请 ${retryAfterSec} 秒后再试`
@@ -217,24 +262,28 @@ export function cooldownResponse(site, block = {}) {
     [KIND_HEADER]: risk ? "risk_control_cooldown" : "rate_limit_cooldown",
     "X-Magpie-Sign-In": "kept",
     "Retry-After": String(retryAfterSec),
+    ...(id ? { [ERROR_MODEL_HEADER]: id } : {}),
   }
   return jsonResponse(
     status,
     {
+      ...(id ? { model: id } : {}),
       error: {
         message: `${message} — ${hint}`,
         type: errorTypeOf(kind),
         code: errorCodeOf(kind),
         status,
         retry_after: retryAfterSec,
+        ...(id ? { model: id } : {}),
       },
     },
     headers,
   )
 }
 
-export function timeoutResponse(site, timeoutMs, { firstPacket = true } = {}) {
+export function timeoutResponse(site, timeoutMs, { firstPacket = true, model = "" } = {}) {
   const seconds = Math.max(1, Math.round(Number(timeoutMs || 0) / 1000))
+  const id = typeof model === "string" ? model.trim() : ""
   const message = withHint(
     firstPacket
       ? `等待 ${site?.name ?? "WorkBuddy"} 响应首包超时（${seconds} 秒）`
@@ -243,22 +292,25 @@ export function timeoutResponse(site, timeoutMs, { firstPacket = true } = {}) {
   )
   return jsonResponse(
     504,
-    { error: { message, type: "upstream_error", code: CODES.upstreamTimeout, status: 504 } },
-    { [KIND_HEADER]: "timeout", "X-Magpie-Sign-In": "kept" },
+    { ...(id ? { model: id } : {}), error: { message, type: "upstream_error", code: CODES.upstreamTimeout, status: 504, ...(id ? { model: id } : {}) } },
+    { [KIND_HEADER]: "timeout", "X-Magpie-Sign-In": "kept", ...(id ? { [ERROR_MODEL_HEADER]: id } : {}) },
   )
 }
 
-export function abortResponse(site) {
+export function abortResponse(site, { model = "" } = {}) {
+  const id = typeof model === "string" ? model.trim() : ""
   const message = withHint(`${site?.name ?? "WorkBuddy"} 请求已取消`, HINTS.aborted)
   return jsonResponse(
     499,
-    { error: { message, type: "upstream_error", code: CODES.upstreamError, status: 499 } },
-    { [KIND_HEADER]: "aborted", "X-Magpie-Sign-In": "kept" },
+    { ...(id ? { model: id } : {}), error: { message, type: "upstream_error", code: CODES.upstreamError, status: 499, ...(id ? { model: id } : {}) } },
+    { [KIND_HEADER]: "aborted", "X-Magpie-Sign-In": "kept", ...(id ? { [ERROR_MODEL_HEADER]: id } : {}) },
   )
 }
 
 /** SSE 流内超时 / 读取错误帧（type 与 status 齐全，符合 ERROR-CODES §5）。 */
-export function streamErrorFrame(site, kind, timeoutMs = 0) {
+export function streamErrorFrame(site, kind, timeoutMs = 0, { model = "" } = {}) {
+  const id = typeof model === "string" ? model.trim() : ""
+  const modelField = id ? { model: id } : {}
   if (kind === "timeout" || kind === "stream_first_chunk_timeout" || kind === "stream_idle_timeout") {
     const first = kind === "stream_first_chunk_timeout"
     const seconds = Math.max(1, Math.round(Number(timeoutMs || 0) / 1000))
@@ -275,6 +327,7 @@ export function streamErrorFrame(site, kind, timeoutMs = 0) {
         code: CODES.upstreamTimeout,
         status: 504,
         kind: first ? "stream_first_chunk_timeout" : "stream_idle_timeout",
+        ...modelField,
       },
     }
   }
@@ -284,6 +337,7 @@ export function streamErrorFrame(site, kind, timeoutMs = 0) {
       type: "upstream_error",
       code: CODES.upstreamError,
       status: 502,
+      ...modelField,
     },
   }
 }
@@ -360,16 +414,24 @@ export function annotateErrorText(status, text, info) {
  * 读错误响应、分类、记冷却并挂 hint。已有 KIND_HEADER 的响应（explained / notFree /
  * timeout / cooldown）只补记冷却，不改正文。
  */
-export async function classifyResponse(res, { gate = null, key = "", site = null } = {}) {
+export async function classifyResponse(res, { gate = null, key = "", site = null, model = "" } = {}) {
   if (!res || res.status < 400) return res
+  const id = typeof model === "string" ? model.trim() : ""
+  // 未分类的出口（400/401 与已有 KIND_HEADER 的本插件响应）只补 x-magpie-error-model 头，正文不动
+  const onlyHeader = (r) => {
+    if (!id || r.headers.get(ERROR_MODEL_HEADER)) return r
+    const headers = new Headers(r.headers)
+    headers.set(ERROR_MODEL_HEADER, id)
+    return new Response(r.body, { status: r.status, statusText: r.statusText, headers })
+  }
   const existing = res.headers.get(KIND_HEADER)
   if (existing) {
     if (existing === "risk_control" && gate && key) gate.noteRisk(key)
-    return res
+    return onlyHeader(res)
   }
-  if (res.status < 402 && res.status !== 403 && res.status !== 404) return res
-  if (res.status === 401) return res
-  if (![402, 403, 404, 405, 408, 409, 429].includes(res.status) && res.status < 500) return res
+  if (res.status < 402 && res.status !== 403 && res.status !== 404) return onlyHeader(res)
+  if (res.status === 401) return onlyHeader(res)
+  if (![402, 403, 404, 405, 408, 409, 429].includes(res.status) && res.status < 500) return onlyHeader(res)
 
   let text
   try {
@@ -378,7 +440,7 @@ export async function classifyResponse(res, { gate = null, key = "", site = null
     return res
   }
   const info = classifyUpstream({ status: res.status, text, headers: res.headers })
-  if (info.kind === "auth_expired") return res
+  if (info.kind === "auth_expired") return onlyHeader(res)
   if (info.kind === "rate_limit" && gate && key) {
     gate.noteRateLimit(key, info.retryAfterMs)
   } else if (info.kind === "risk_control" && gate && key) {
@@ -391,5 +453,6 @@ export async function classifyResponse(res, { gate = null, key = "", site = null
   headers.set(KIND_HEADER, info.kind)
   if (!headers.get("X-Magpie-Sign-In")) headers.set("X-Magpie-Sign-In", "kept")
   if (contentType) headers.set("content-type", contentType)
-  return new Response(body, { status: res.status, statusText: res.statusText, headers })
+  const out = new Response(body, { status: res.status, statusText: res.statusText, headers })
+  return id ? withErrorModel(out, id) : out
 }

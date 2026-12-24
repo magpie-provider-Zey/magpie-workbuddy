@@ -165,6 +165,17 @@ export async function runDoctor({
         add(internal.OFF_TAKEN?.has("deepseek-v4.1-flash-1214") === true, "OFF_TAKEN 含 1214 公开 id", "缺 deepseek-v4.1-flash-1214")
         add(internal.OFF_TAKEN?.has("deepseek-v4.1-flash-sg") === true, "OFF_TAKEN 保留旧 id 别名", "缺 deepseek-v4.1-flash-sg")
         add(
+          ["hy4.1-flash", "hy4.1-flash-paid", "hy4std", "hy4flash", "hy4flash-free"].every((id) => internal.OFF_TAKEN?.has(id) === true),
+          "OFF_TAKEN 含 hy4 家族（2026-12-24 实测 none 关思考）",
+          "OFF_TAKEN 缺 hy4 家族",
+        )
+        add(
+          ["kimi-k2.8-preview", "kimi-k3-1", "glm-5.3"].every((id) => !internal.OFF_TAKEN?.has(id)),
+          "OFF_TAKEN 不含 none 仍思考的模型",
+          "OFF_TAKEN 误含 kimi / glm",
+        )
+        add(loaded._internal?.SITES?.["workbuddy-ai"]?.noImages === undefined, "workbuddy-ai 不再有 noImages 黑名单", "noImages 仍存在")
+        add(
           internal.FREE_WINDOW_AI?.aliases?.includes("deepseek-v4.1-flash-1214") === true,
           "AI 限量表含 1214 公开 id",
           "FREE_WINDOW_AI 缺 deepseek-v4.1-flash-1214",

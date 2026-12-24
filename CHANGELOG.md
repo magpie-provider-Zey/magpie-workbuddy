@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 0.1.8-local.20261224-id-audit — 2026-12-24 能力位纠偏与报错带模型 id
+
+- **排查结论（模型 id 映射）**：两区公开 id 与发往上游的 id 映射正确（`deepseek-v4.1-flash-1214` → 上游 `deepseek-v4.1-flash`，`deepseek-v4.1-flash-1214-sg` → `deepseek-v4.1-flash-sg`）；2026-12-24 实发上游 raw id 200、带 1214 后缀 id 上游 11102 service info not found，上游对未知 id 不静默回落。
+- **过时能力位 1：`workbuddy-ai` 的 `noImages: /^glm-/`**（2026-10-13 旧探测「AI GLM 不收图」）。2026-12-24 实发两区 `glm-5.3` / `glm-5.4` / `glm-5.3-flash` / `glm-5.2` 都能读出测试图里的文字，`/v3/config` 标 `supportsImages: true`；移除该黑名单，图片能力按实时字段。
+- **过时能力位 2：hy4 家族缺 `none` 档**。实时目录 `hy4.1-flash` / `hy4.1-flash-paid` / `hy4std` / `hy4flash` / `hy4flash-free`（两区）标 `onlyReasoning: true`、`canDisableThinking: false`、`supportedEfforts: ["high"]`，但 2026-12-24 实发 `reasoning_effort: "none"` 0 reasoning chars / 0 reasoning tokens（`high` 41–1096 chars）；`OFF_TAKEN` 扩到该 5 个 id，efforts 列出 `none, high`。对照 `kimi-k2.8-preview` / `kimi-k3-1` / `kimi-k3.2-flash` / `glm-5.3` / `glm-5.4` 用 `none` 仍输出思考，不列 `none`。
+- **上游报错带模型归属**：`src/errors.mjs` 新增 `ERROR_MODEL_HEADER = "x-magpie-error-model"` 与 `withErrorModel`；`classifyResponse` 新增 `model` 参数，非 2xx 响应带实际发往上游的 id 头，JSON 错误体补顶层 `model` 与 `error.model`（上游已有不动）；`cooldownResponse` / `timeoutResponse` / `abortResponse` / `streamErrorFrame` / `normalizeSuccessResponse` 的错误帧同样带模型 id；`notFree` / `notAvailable` 与 loader 的 400 原样路径只加头不改正文（`prompt is too long` 与 `explained` 逐字保留）。
+- **静态兜底表**：`hy3-x` / `hy4-preview-f`（国服）、`deep-model` / `hy3`（国际）当前账号实发 11102 service info not found；`hy3`（国服）与 `primary-model` / `gpt-5.5` / `gpt-5.4` / `gpt-5.3-codex` / `gemini-3.1-pro` / `gemini-3.5-flash`（国际）是 11158 账号类型限制。只有单账号证据、且静态表只在未登录 / 目录失败时生效，本轮未删表，留作记录。
+- **测试**：新增 `tests/id-audit-20261224.test.mjs` 7 项（429/404/403 归属与公开 id→raw id、400 正文逐字、本地禁用 404 归属、`withErrorModel` 边界、流内超时帧、hy4 none 档、noImages 已移除）；`tests/model-id-alias.test.mjs` 加 OFF_TAKEN 断言；`tests/community/usage.test.mjs`、`tests/community/declared-images.test.mjs` 改为按实时 supportsImages。Node 300 通过 / 0 失败；社区 318 通过 / 0 失败；check 46 通过；doctor 73 通过；check-ua / check-error-codes 失败 0。
+- **文档**：README（报错归属、能力位与思考档、版本说明）、ERROR-CODES（报错归属约定）、docs/ARCHITECTURE（图片黑名单行）、NOTICE。
+- **未验证**：经 3426 实发的 4xx 看不到插件自己的 `x-magpie-error-model`（宿主重包；离线测试覆盖）；AI `deepseek-v4.1-flash` 免费模型 `none` 档因账号限流未实发；未逐一实发其余静态模型。
+
 ## 0.1.8-local.20261223-refresh-lock-cache — 2026-12-23 续期锁 / 秒级时间戳 / 免费模型回退
 
 - **秒级时间戳归一**：`src/workbuddy/runtime.mjs` 新增 `atMs`；`merge`（登录 / 续期给的 `expiresAt`、`refreshExpiresAt`）与 `readDesktop`（桌面登录文件里同名字段）遇到 `< 1e12` 的秒级值按 ×1000 读成毫秒，毫秒级保持原样，缺失或不可读按 0 走 `expiresIn` / `refreshExpiresIn` 旧路。

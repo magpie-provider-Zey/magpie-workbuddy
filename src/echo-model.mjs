@@ -263,15 +263,17 @@ function timeoutInfoOf(error) {
   return { first: Boolean(error.firstChunk), ms: Number(error.timeoutMs) || 0 }
 }
 
-function timeoutFrameResponse(site, timeout) {
+function timeoutFrameResponse(site, timeout, model = "") {
   const kind = timeout.first ? "stream_first_chunk_timeout" : "stream_idle_timeout"
-  return new Response(JSON.stringify(streamErrorFrame(site, kind, timeout.ms)), {
+  const id = typeof model === "string" ? model.trim() : ""
+  return new Response(JSON.stringify(streamErrorFrame(site, kind, timeout.ms, { model: id })), {
     status: 504,
     statusText: "Gateway Timeout",
     headers: {
       "content-type": "application/json; charset=utf-8",
       [KIND_HEADER]: "timeout",
       "X-Magpie-Sign-In": "kept",
+      ...(id ? { "x-magpie-error-model": id } : {}),
     },
   })
 }
@@ -368,10 +370,12 @@ async function readTextWithTimeout(res, { firstChunkTimeoutMs = 0, idleTimeoutMs
  */
 export async function normalizeSuccessResponse(
   res,
-  { requestedModel = "", site = null, native = false, firstChunkTimeoutMs = 0, idleTimeoutMs = 0 } = {},
+  { requestedModel = "", errorModel = "", site = null, native = false, firstChunkTimeoutMs = 0, idleTimeoutMs = 0 } = {},
 ) {
   if (!res || !res.body) return res
   const target = typeof requestedModel === "string" ? canonicalModelIdOf(site, requestedModel.trim()) : ""
+  // 流内超时 / 读取错误帧的模型归属：实际发往上游的 id（requestedModel 的 raw 形式）
+  const frameModel = typeof errorModel === "string" && errorModel.trim() ? errorModel.trim() : target
   const contentType = res.headers.get("content-type") ?? ""
   let looksSse = /event-stream/i.test(contentType)
   let looksJson = !looksSse && /json/i.test(contentType)
@@ -379,7 +383,7 @@ export async function normalizeSuccessResponse(
     const sniffed = await sniffBodyKind(res, { firstChunkTimeoutMs, idleTimeoutMs })
     if (sniffed.timeout) {
       cancelBodyQuietly(res.body)
-      return timeoutFrameResponse(site, sniffed.timeout)
+      return timeoutFrameResponse(site, sniffed.timeout, frameModel)
     }
     if (sniffed.kind === "sse") looksSse = true
     else if (sniffed.kind === "json") looksJson = true
@@ -396,8 +400,8 @@ export async function normalizeSuccessResponse(
       firstChunkTimeoutMs,
       idleTimeoutMs,
       timeoutMode: native ? "error" : "sse",
-      timeoutFrame: (kind, ms) => streamErrorFrame(site, kind, ms),
-      errorFrame: (error) => streamErrorFrame(site, error),
+      timeoutFrame: (kind, ms) => streamErrorFrame(site, kind, ms, { model: frameModel }),
+      errorFrame: (error) => streamErrorFrame(site, error, 0, { model: frameModel }),
     })
     return new Response(stream, { status: res.status, statusText: res.statusText, headers })
   }
@@ -407,7 +411,7 @@ export async function normalizeSuccessResponse(
   const read = await readTextWithTimeout(res, { firstChunkTimeoutMs, idleTimeoutMs })
   if (read.timeout) {
     cancelBodyQuietly(res.body)
-    return timeoutFrameResponse(site, read.timeout)
+    return timeoutFrameResponse(site, read.timeout, frameModel)
   }
   if (read.text == null) return res
   const text = read.text

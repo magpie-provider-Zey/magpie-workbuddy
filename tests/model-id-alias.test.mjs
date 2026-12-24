@@ -369,6 +369,13 @@ test("OFF_TAKEN / 窗口表 / withDefaultEffort 同步新 id", () => {
   assert.equal(_internal.OFF_TAKEN.has(NEW_ID), true)
   assert.equal(_internal.OFF_TAKEN.has(OLD_ID), true)
   assert.equal(_internal.OFF_TAKEN.has("deepseek-v4.1-flash"), true)
+  // 2026-12-24: the hy4 family takes "none" (0 reasoning chars / tokens on both sites) though the config says onlyReasoning
+  for (const id of ["hy4.1-flash", "hy4.1-flash-paid", "hy4std", "hy4flash", "hy4flash-free"]) {
+    assert.equal(_internal.OFF_TAKEN.has(id), true, id)
+  }
+  for (const id of ["kimi-k2.8-preview", "kimi-k3-1", "kimi-k3.2-flash", "glm-5.3", "glm-5.4", "glm-5.2"]) {
+    assert.equal(_internal.OFF_TAKEN.has(id), false, id)
+  }
   assert.equal(_internal.FREE_WINDOW_AI.provider, "workbuddy-ai")
   assert.equal(_internal.FREE_WINDOW_AI.model, "deepseek-v4.1-flash")
   assert.deepEqual([_internal.FREE_WINDOW_AI.model, ..._internal.FREE_WINDOW_AI.aliases], [

@@ -44,7 +44,7 @@ index.mjs
 | UI 显示名 | 腾讯 WorkBuddy | 国际版 WorkBuddy AI | `displayName` |
 | 图标 | WorkBuddy 官方应用图标（客户端安装包 256×256 圆角方形） | 同一官方图标（品牌相同） | `icon` |
 | Messages 路由 | Claude 系可用 | 无该路由 | `messages` |
-| 图片黑名单 | 无 | `glm-*` 不收图 | `noImages` |
+| 图片黑名单 | 无 | 无（2026-12-24：`glm-*` 实发能读图，旧的 `noImages` 已移除；`noImages` 字段仍保留，按站点可选） | `noImages` |
 | 每日签到 | 有 | 无 | `checkin` |
 | 限时补偿 | 有 | 无 | `compensation` |
 | 静态模型快照 | 国服 15 条 | 国际 16 条 | `models` |

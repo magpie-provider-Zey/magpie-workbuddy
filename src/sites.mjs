@@ -135,7 +135,10 @@ export const SITES = Object.freeze({
     keys: "https://www.workbuddy.ai/profile/keys",
     models: AI_MODELS,
     modelIds: AI_MODEL_IDS,
-    noImages: /^glm-/,
+    // 2026-12-24: 旧的 noImages: /^glm-/ 已移除。2026-10-13 的实测曾见 AI 的
+    // glm-5.3-flash / glm-5.3 / glm-5.2 丢图；2026-12-24 实发探图两区 glm-5.3 /
+    // glm-5.4 / glm-5.3-flash / glm-5.2 都能读出图内文字，/v3/config 标
+    // supportsImages: true，按实时字段走。
     messages: false,
     checkin: false,
     scopedPath: "/console/enterprises/personal/models",

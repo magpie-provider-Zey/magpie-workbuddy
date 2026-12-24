@@ -48,6 +48,7 @@
 - 429 解析并透传 `Retry-After`（秒或 HTTP 日期），按账号本地冷却（默认 60 秒，封顶 30 分钟，`WORKBUDDY_RATE_LIMIT_COOLDOWN_MS` / `WORKBUDDY_MAX_RATE_LIMIT_COOLDOWN_MS`）；冷却期内直接返回 429，不发上游。
 - 403 拆三类：风控（`risk_control`，指数退避 30 秒起、封顶 10 分钟、成功清零）、内容过滤（`content_filtered`）、权限不足（`permission_denied`）；通过 `X-WorkBuddy-Error-Kind` 响应头与中文 hint 区分，权限与内容不冷却。
 - 402 / 404 / 5xx / Timeout / Abort 给中文 hint；400 与已解释错误保持原行为与上游原文；错误码遵守 `ERROR-CODES.md` 词表。401 登录失效由 runtime 的 `signedOut` / `keyRefused` 处理并保留 `X-Magpie-Sign-In` 状态。
+- 报错归属：所有非 2xx 响应带 `x-magpie-error-model` 头（实际发往上游的模型 id；公开 id 映射后是 raw id），JSON 错误体补顶层 `model` 与 `error.model`（上游已有则不动）；本地冷却 / 超时 / 中止响应、`notAvailable` / `notFree` 与流内超时错误帧同样带 `error.model`。上游 400（如 `prompt is too long`）与已解释错误正文逐字保留，只加头。
 - 错误消息、刷新失败原因、额度摘要、目录错误、成长中心与补偿日志经 `src/redact.mjs` 脱敏（Bearer/Basic、JWT、`sk`/`pk`/`ck` 等 key、token 字段、鉴权头、URL 查询参数）；普通文本与模型名不误伤。
 - 按账号请求闸（`src/request-gate.mjs`）：同账号请求起点最小间隔默认 100ms（`WORKBUDDY_MIN_INTERVAL_MS=0` 关闭），账号之间隔离；两区 `maxConcurrency` 为 4。
 
@@ -99,11 +100,16 @@
 
 - 显示名的字母数字串（忽略大小写与标点）与模型 id 一致，同供应商内无重名；两区 `deepseek-v4.1-flash` 的公开 id 都是 `deepseek-v4.1-flash-1214`，`workbuddy-ai` 的 `-sg` 是 `deepseek-v4.1-flash-1214-sg`。
 - 上游请求仍发 raw id（`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`）：实时目录、`provider.models` 与静态 `configModels` 对外列出公开 id 并保留 `apiId` / `api.id`；loader 出站时把公开 id、旧别名与 magpie 传入的 `api.id` 统一换回上游 id，成功响应回声写回公开 id。
-- 上下文 1,000,000、effort `none, low, high, max`（默认 high）与能力字段保留；`OFF_TAKEN`、限量表（`CN_ESTIMATED_WINDOWS` / `FREE_WINDOW_AI` 的 aliases 含公开 id 与旧 id）、`free_only` 与默认 effort 匹配同步该 id。
+- 上下文 1,000,000、effort `none, low, high, max`（默认 high）与能力字段保留；`OFF_TAKEN`（含两区 hy4 家族 `hy4.1-flash` / `hy4.1-flash-paid` / `hy4std` / `hy4flash` / `hy4flash-free`：实时目录标 `onlyReasoning: true`，但 2026-12-24 实发 `reasoning_effort: "none"` 0 reasoning tokens，`kimi-k2.8-preview` / `kimi-k3-1` / `glm-5.3` 等用 `none` 仍会思考、不列 none）、限量表（`CN_ESTIMATED_WINDOWS` / `FREE_WINDOW_AI` 的 aliases 含公开 id 与旧 id）、`free_only` 与默认 effort 匹配同步该 id。
+
+### 能力位与思考档（以实时目录 + 实测为准）
+
+- 图片能力：两区都按 `/v3/config` 的 `supportsImages` 判定；2026-10-13 的 `workbuddy-ai` GLM 不收图结论已过时——2026-12-24 实发 `glm-5.3` / `glm-5.4` / `glm-5.3-flash` / `glm-5.2` 在两区都能读出测试图里的文字，`noImages: /^glm-/` 已移除。
+- 思考档：模型列出的档位来自 `reasoning.supportedEfforts` 与 `onlyReasoning`；`none` 档只在实测 `reasoning_effort: "none"` 真正关思考（0 reasoning tokens）时列：`deepseek-v4.1-flash` 家族与两区 hy4 家族（`OFF_TAKEN`）。`kimi-k2.8-preview`、`kimi-k3-1`、`kimi-k3.2-flash`、`glm-5.3`、`glm-5.4` 即使目录标 `canDisableThinking: true` 或 `onlyReasoning: false`，用 `none` 仍会输出思考内容，不列 `none`。
 
 ### 版本与别名说明
 
-- 两区 `deepseek-v4.1-flash` 的公开 id 为 `deepseek-v4.1-flash-1214`（显示名 `DeepSeek V4.1 Flash 1214`），上游 id 不变，旧 id 仍作请求别名；`workbuddy-ai` 的 `deepseek-v4.1-flash-1214-sg` 对应上游 id `deepseek-v4.1-flash-sg`，`OFF_TAKEN` 把它与 `deepseek-v4.1-flash` 当作可关闭思考的同一家族。
+- 两区 `deepseek-v4.1-flash` 的公开 id 为 `deepseek-v4.1-flash-1214`（显示名 `DeepSeek V4.1 Flash 1214`），上游 id 不变，旧 id 仍作请求别名；`workbuddy-ai` 的 `deepseek-v4.1-flash-1214-sg` 对应上游 id `deepseek-v4.1-flash-sg`，`OFF_TAKEN` 把它与 `deepseek-v4.1-flash` 当作可关闭思考的同一家族，2026-12-24 起也含两区 hy4 家族（`hy4.1-flash` / `hy4.1-flash-paid` / `hy4std` / `hy4flash` / `hy4flash-free`）。
 - 响应体里的 `model` 统一写回请求的公开 id（不把 raw id 透传给宿主），但回声本身不当作版本证据。
 
 ## 登录与续期

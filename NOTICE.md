@@ -13,6 +13,12 @@
   - 模型对外 id 未改；2026-12-17 指纹结论只写进注释与文档（`deepseek-v4.1-flash` 两区判 1214，`workbuddy-ai/deepseek-v4.1-flash-sg` 待查）。
 - 第四轮文档统一（2026-12-17）：README / NOTICE / CHANGELOG 按 bohr 风格重写；新增 `assets/icon.png`（与 `src/workbuddy-icon.mjs` 内嵌图标同源）、`.gitattributes`、`.github/workflows/test.yml`；`package.json` 仓库字段指向 `https://github.com/magpie-provider-Zey/magpie-workbuddy` 并加入 `assets`。本轮不改插件代码、测试语义、已安装插件目录与补丁集。
 - 第五轮本地改动（2026-12-17，模型 id 清理）：按 marvis / bohr 的显示名规则，把 `workbuddy-ai` 的 `deepseek-v4.1-flash-sg` 对外公开为 `deepseek-v4.1-flash-1214-sg`（显示名 `DeepSeek V4.1 Flash 1214 (SG)`），上游 `apiId` / `api.id` 仍为 `deepseek-v4.1-flash-sg`，旧 id 保留为请求别名；国服 `workbuddy` 不映射。改动 `src/sites.mjs`、`src/workbuddy/runtime.mjs`、`src/echo-model.mjs`、`scripts/doctor.mjs`、`tests/model-id-alias.test.mjs`（新增）、4 个社区测试文件与 README / CHANGELOG / NOTICE。来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
+- 第七轮本地改动（2026-12-24，模型 id / 能力位 / 报错归属排查）：
+  - `src/sites.mjs`：移除 `workbuddy-ai` 的 `noImages: /^glm-/`（2026-10-13 旧探测；2026-12-24 实发两区 `glm-5.3` / `glm-5.4` / `glm-5.3-flash` / `glm-5.2` 都能读图）。
+  - `src/workbuddy/runtime.mjs`：`OFF_TAKEN` 扩到两区 hy4 家族（`hy4.1-flash` / `hy4.1-flash-paid` / `hy4std` / `hy4flash` / `hy4flash-free`）——实时目录标 `onlyReasoning: true`，但 2026-12-24 实发 `none` 关思考（0 reasoning tokens）；`kimi-k2.8-preview` / `kimi-k3-1` / `glm-5.3` 等不列 none。
+  - `src/errors.mjs` / `src/echo-model.mjs` / `src/workbuddy/runtime.mjs`：非 2xx 加 `x-magpie-error-model`（实际发往上游的 id）与 JSON `model` / `error.model`；上游 400 与 `explained` 正文逐字保留只加头；流内超时错误帧带 `error.model`。
+  - 测试与文档：新增 `tests/id-audit-20261224.test.mjs`；`tests/community/usage.test.mjs`、`tests/community/declared-images.test.mjs` 从「AI GLM 不收图」改为按实时字段；README / ERROR-CODES / docs/ARCHITECTURE / CHANGELOG 同步。
+  - 来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
 - 第六轮本地改动（2026-12-19，版本对齐）：`workbuddy` 与 `workbuddy-ai` 的免费模型 `deepseek-v4.1-flash` 对外公开为 `deepseek-v4.1-flash-1214`（显示名 `DeepSeek V4.1 Flash 1214`），上游 `apiId` / `api.id` 仍为 `deepseek-v4.1-flash`，旧 id 保留为请求别名；回显归一、额度窗口别名、静态检查、README 与测试同步。来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
 - 基线快照与可重放补丁集保存在维护者本地补丁目录（不随仓库分发）；重装或升级后先运行 `reapply.ps1`。
 

@@ -216,8 +216,15 @@ node scripts/check-error-codes.mjs <插件目录>
 - [ ] 词表里**每一个** code 都有测试（R9）
 - [ ] 有一条测试专门断言「这个错误不会被映射成 404 / 401」
 - [ ] README 的错误说明与本文件一致
+- [ ] 非 2xx 响应带 `x-magpie-error-model`（实际发往上游的模型 id）与 JSON `model` / `error.model`（本插件 `src/errors.mjs` `withErrorModel`）
 
 ---
+
+### 报错归属（本插件约定）
+
+- 所有非 2xx 响应带响应头 `x-magpie-error-model`：实际发往上游的模型 id（公开 id 映射后是 raw id，如 `deepseek-v4.1-flash-1214` → `deepseek-v4.1-flash`）。
+- JSON 错误体补顶层 `model` 与 `error.model`（上游已有则不动）；非 JSON 正文只加头。
+- 上游 400（`prompt is too long` 等）与 `explained` 已解释错误正文逐字保留，只加头；本地冷却 / 超时 / 中止 / `notFree` / `notAvailable`、流内超时错误帧都带 `model` 字段。
 
 ## 9. 变更记录
 

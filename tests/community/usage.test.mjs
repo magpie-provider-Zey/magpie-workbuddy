@@ -261,13 +261,14 @@ test("each model's rate is its credits", async () => {
   for (const c of ["", null, undefined, "free", "x-1", "Infinity"]) expect(creditsOf(c)).toBeUndefined()
 })
 
-// WorkBuddy AI's GLM models take no images, though its config says every
-// model does: on 2026-10-13 a real account's image sent to glm-5.3-flash,
-// glm-5.3 and glm-5.2 came back as "[System reminder: the current model
-// does not support images. Content filtered. ...]" (Yirasumi on Discord).
-// Its other models read them, and WorkBuddy (China)'s GLM does too, so
-// only WorkBuddy AI's GLM models lose images.
-test("WorkBuddy AI's GLM models are text-only, its others and China's GLM keep images (Yirasumi on Discord)", async () => {
+// WorkBuddy AI's GLM models read images now. On 2026-10-13 a real account
+// saw glm-5.3-flash, glm-5.3 and glm-5.2 drop the image ("[System reminder:
+// the current model does not support images...]"), which is why noImages
+// used to mark them text-only; on 2026-12-24 a picture with the words
+// MAGPIE-VISION-TEST 42 sent to each of glm-5.3, glm-5.4, glm-5.3-flash and
+// glm-5.2 on www.workbuddy.ai was read back, and /v3/config marks them
+// supportsImages. Both sites now take the config's own field.
+test("both sites' GLM models keep images, as both configs say", async () => {
   const ids = ["glm-5.3-flash", "glm-5.3", "glm-5.2", "glm-6", "deepseek-v4.1-flash", "kimi-k3", "gemini-3.5-flash", "gpt-5.5", "hy3"]
   const cfg = () => ok({
     agents: [{ name: "cli", models: [...ids, "said-nothing"] }],
@@ -280,19 +281,15 @@ test("WorkBuddy AI's GLM models are text-only, its others and China's GLM keep i
     const ms = await hooks.provider.models({ id: hooks.auth.provider, models: {} }, { auth })
     return Object.fromEntries(Object.entries(ms).map(([k, m]) => [k, [m.capabilities.input.image, m.capabilities.attachment]]))
   }
-  expect(await images(WorkBuddyAIAuthPlugin)).toEqual({
-    "glm-5.3-flash": [false, false], "glm-5.3": [false, false], "glm-5.2": [false, false], "glm-6": [false, false],
-    "deepseek-v4.1-flash-1214": [true, true], "kimi-k3": [true, true], "gemini-3.5-flash": [true, true], "gpt-5.5": [true, true],
-    hy3: [false, false], "said-nothing": [false, false],
-  })
-  expect(await images(WorkBuddyAuthPlugin)).toEqual({
+  const want = {
     "glm-5.3-flash": [true, true], "glm-5.3": [true, true], "glm-5.2": [true, true], "glm-6": [true, true],
     "deepseek-v4.1-flash-1214": [true, true], "kimi-k3": [true, true], "gemini-3.5-flash": [true, true], "gpt-5.5": [true, true],
     hy3: [false, false], "said-nothing": [false, false],
-  })
+  }
+  expect(await images(WorkBuddyAIAuthPlugin)).toEqual(want)
+  expect(await images(WorkBuddyAuthPlugin)).toEqual(want)
   const { textOnly, SITES } = _internal
-  // the family, by its id's start: not a model whose id only has glm in it
-  expect(textOnly(SITES["workbuddy-ai"], "my-glm-5")).toBe(false)
+  expect(textOnly(SITES["workbuddy-ai"], "glm-5.3")).toBe(false)
   expect(textOnly(SITES.workbuddy, "glm-5.3-flash")).toBe(false)
 })
 

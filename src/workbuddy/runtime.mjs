@@ -21,11 +21,13 @@ import { fetchCompensation, claimCompensation, compensationOf, describeCompensat
 import { GrowthError, createGrowth } from "./growth.mjs"
 import { redactText } from "../redact.mjs"
 import {
+  ERROR_MODEL_HEADER,
   KIND_HEADER,
   classifyResponse,
   cooldownResponse,
   timeoutResponse,
   abortResponse,
+  withErrorModel,
 } from "../errors.mjs"
 import { createRequestGate } from "../request-gate.mjs"
 import { createCatalogCache } from "../catalog-cache.mjs"
@@ -57,28 +59,42 @@ const KEEP_RENEWED_MS = 60 * 1000 // how long a refresh's result answers for the
 // OFF_TAKEN are models that turn thinking off for reasoning_effort "none"
 // though the config says onlyReasoning (so WorkBuddy's own client offers no
 // off switch): deepseek-v4.1-flash (public id deepseek-v4.1-flash-1214 on
-// both sites after the 2026-12-19 id alignment), and the same model under its
+// both sites after the 2026-12-19 id alignment), the same model under its
 // paid id deepseek-v4.1-flash-sg (public id deepseek-v4.1-flash-1214-sg on
 // workbuddy-ai after the 2026-12-17 id cleanup; the upstream ids and the old
-// ids stay in the set as request aliases).
+// ids stay in the set as request aliases), and the hy4 family on both sites
+// (hy4.1-flash, hy4.1-flash-paid, hy4std, hy4flash, hy4flash-free).
 // Measured 2026-10-31 on www.workbuddy.ai: "none" answered 200 with 0
 // reasoning tokens on both, where "low" thought 1221 and 1127; and on the
 // China build by the reporter of plugins#563 (0 reasoning tokens, a 30-item
-// prompt in 14s instead of 50s). Without the level magpie sends "low" for
-// a client's "none".
-const OFF_TAKEN = new Set(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-sg", "deepseek-v4.1-flash-1214-sg"])
+// prompt in 14s instead of 50s). Measured 2026-12-24, both sites, each hy4
+// model: "none" answered with 0 reasoning chars / 0 reasoning tokens while
+// "high" thought 41-1096 chars. Not in the set: kimi-k2.8-preview,
+// kimi-k3-1, kimi-k3.2-flash and glm-5.3 / glm-5.4 still thought with "none"
+// (kimi-k2.8-preview 217-281 chars, glm / kimi-k3.2 9-17 chars) even where
+// canDisableThinking is true. Without the level magpie sends a real level
+// for a client's "none".
+const OFF_TAKEN = new Set([
+  "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1214",
+  "deepseek-v4.1-flash-sg",
+  "deepseek-v4.1-flash-1214-sg",
+  "hy4.1-flash",
+  "hy4.1-flash-paid",
+  "hy4std",
+  "hy4flash",
+  "hy4flash-free",
+])
 
 // textOnly says whether site drops the images sent to model, whatever its
-// config says. On 2026-10-13, with a real WorkBuddy AI account (Yirasumi on
-// Discord), www.workbuddy.ai's /v3/config marked every model
-// supportsImages: true, but a chat to glm-5.3-flash, glm-5.3 or glm-5.2
-// came back saying "[System reminder: the current model does not support
-// images. Content filtered. ...]": the server had taken the image out.
-// Its other models (deepseek-v4.1-flash, kimi, gemini, grok, gpt) read
-// them, and WorkBuddy (China)'s glm-5.3-flash does too, so this is WorkBuddy
-// AI's GLM models alone. Said text-only, magpie's image-describing model
-// reads the image for them; a user who said the model takes images keeps
-// their own answer (magpie's settings, over what this list says).
+// config says. It is driven by site.noImages, which no site sets now: on
+// 2026-10-13 a real WorkBuddy AI account (Yirasumi on Discord) saw
+// www.workbuddy.ai's glm-5.3-flash, glm-5.3 and glm-5.2 drop the image with
+// "[System reminder: the current model does not support images...]", but on
+// 2026-12-24 the same GLM models read a test image's text on both sites and
+// /v3/config marks them supportsImages: true, so workbuddy-ai's
+// noImages: /^glm-/ was removed and the config's own field decides. Said
+// text-only, magpie's image-describing model reads the image for the model.
 function textOnly(site, model) {
   return !!site.noImages?.test(model)
 }
@@ -4078,15 +4094,17 @@ const PRICE_TTL = 60_000
 // quota or credit, which would rest the whole account as out of credit.
 function notFree(site, model, why) {
   const safeWhy = why ? redactText(why) : ""
+  const upstream = model ? upstreamModelIdOf(site, model) : ""
   const msg = why
     ? `${site.name}'s model list couldn't be read (${safeWhy}), so whether model ${model || "(none)"} is free is unknown; with "Free models only" on it isn't sent`
     : `model ${model || "(none)"} is not available while "Free models only" is on: ${site.name} charges for it. Turn the switch off in ${site.name}'s provider settings to use it`
-  return new Response(JSON.stringify({ error: { message: msg, type: "invalid_request_error", code: why ? "free_only_unknown" : "model_not_found" } }), {
+  return new Response(JSON.stringify({ ...(upstream ? { model: upstream } : {}), error: { message: msg, type: "invalid_request_error", code: why ? "free_only_unknown" : "model_not_found", ...(upstream ? { model: upstream } : {}) } }), {
     status: why ? 503 : 404,
     headers: {
       "content-type": "application/json",
       "X-Magpie-Sign-In": "kept",
       [KIND_HEADER]: why ? "free_only_unknown" : "free_only_model",
+      ...(upstream ? { [ERROR_MODEL_HEADER]: upstream } : {}),
     },
   })
 }
@@ -4096,13 +4114,15 @@ function notFree(site, model, why) {
 // sent upstream. Its 404/model_not_found words make magpie rest the model
 // alone and ask another provider of it, not rest the account.
 function notAvailable(site, model) {
+  const upstream = model ? upstreamModelIdOf(site, model) : ""
   const msg = `model ${model || "(none)"} is disabled or unavailable on ${site.name}; request not sent upstream`
-  return new Response(JSON.stringify({ error: { message: msg, type: "invalid_request_error", code: "model_not_found" } }), {
+  return new Response(JSON.stringify({ ...(upstream ? { model: upstream } : {}), error: { message: msg, type: "invalid_request_error", code: "model_not_found", ...(upstream ? { model: upstream } : {}) } }), {
     status: 404,
     headers: {
       "content-type": "application/json",
       "X-Magpie-Sign-In": "kept",
       [KIND_HEADER]: "model_unavailable",
+      ...(upstream ? { [ERROR_MODEL_HEADER]: upstream } : {}),
     },
   })
 }
@@ -4443,6 +4463,9 @@ function makePlugin(site) {
                     return typeof parsed?.model === "string" ? parsed.model : ""
                   })()
             const requestedModel = rawModel ? canonicalModelIdOf(site, rawModel) : ""
+            // 实际发往上游的模型 id：报错归属（x-magpie-error-model + JSON model / error.model）
+            // 用它，不用客户端给的公开 id；国服无映射时两者相同。
+            const outboundModel = rawModel ? upstreamModelIdOf(site, rawModel) : ""
             // the switch is checked before anything is sent: a model not
             // free, or one whose price can't be read, never reaches
             // WorkBuddy.
@@ -4468,7 +4491,7 @@ function makePlugin(site) {
             // 把它标成 disabled）。目录读不到时不因目录故障拦聊天。
             if (rawModel) {
               const rawTrim = rawModel.trim()
-              const upstream = upstreamModelIdOf(site, rawModel)
+              const upstream = outboundModel
               let catalog = catalogCache.peek(cacheKey(a))
               // native Messages requests keep their own contract (they never
               // read the catalogue for the chat route); a cached catalogue
@@ -4490,11 +4513,11 @@ function makePlugin(site) {
               else headers.delete("Content-Encoding")
               const gateKey = accountKeyOf(site, a)
               const blocked = gate.check(gateKey)
-              if (blocked.limited) return cooldownResponse(site, blocked)
+              if (blocked.limited) return cooldownResponse(site, blocked, { model: outboundModel })
               try {
                 await gate.acquire(gateKey, { signal: init?.signal })
               } catch {
-                return abortResponse(site)
+                return abortResponse(site, { model: outboundModel })
               }
               const packetMs = firstPacketTimeoutMs()
               try {
@@ -4508,8 +4531,8 @@ function makePlugin(site) {
                 if (got.status < 400) gate.noteSuccess(gateKey)
                 return got
               } catch (e) {
-                if (init?.signal?.aborted || e?.name === "AbortError") return abortResponse(site)
-                if (e?.name === "TimeoutError" || e?.code === "upstream_timeout") return timeoutResponse(site, packetMs)
+                if (init?.signal?.aborted || e?.name === "AbortError") return abortResponse(site, { model: outboundModel })
+                if (e?.name === "TimeoutError" || e?.code === "upstream_timeout") return timeoutResponse(site, packetMs, { model: outboundModel })
                 return unanswered(site, a, z ?? b, e, init?.signal)
               }
             }
@@ -4640,15 +4663,16 @@ function makePlugin(site) {
                 res = new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers })
               }
             }
-            if (ours.has(res)) return res
+            if (ours.has(res)) return withErrorModel(res, outboundModel, { body: false })
             if (res.status >= 400) {
               const done = await explained(res)
-              return classifyResponse(done, { gate, key: accountKeyOf(site, a), site })
+              return classifyResponse(done, { gate, key: accountKeyOf(site, a), site, model: outboundModel })
             }
             // renewed here: a mark the account had comes off
             const success = native ? res : unsaid(await renamed(res, names))
             const normalized = await normalizeSuccessResponse(success, {
               requestedModel,
+              errorModel: outboundModel,
               site,
               native,
               firstChunkTimeoutMs: firstPacketTimeoutMs(),
