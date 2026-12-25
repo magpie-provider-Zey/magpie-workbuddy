@@ -752,15 +752,20 @@ test("a WorkBuddy AI card carries the free model's window from the ledger", asyn
       ok({ IsPaidUser: false, Packages: [{ CycleTotalCapacity: "160", CycleUsedCapacity: "0" }] }) })
     const auth = { type: "oauth", access: "ai-access", expires: later(), uid: "ai3", accountId: "me@example.com", domain: "www.codebuddy.ai" }
     const out = await usageOf(WorkBuddyAIAuthPlugin, auth)
-    expect(out.windows.map((w) => w.name)).toEqual(["Credits", "Free model tokens"])
-    // the ledger's sum is set aside: shown, never the allowance (plugins#641)
-    expect(out.windows[1]).toMatchObject({ amount: 30_000_000, limit: 1e8, unit: "tokens", aside: true })
+    expect(out.windows.map((w) => w.name)).toEqual(["Credits", "免费额度 · DeepSeek V4.1 Flash 1214"])
+    // the ledger's sum is set aside: shown, never the allowance (plugins#641);
+    // the card carries the share and the reset only (no amount/limit/display)
+    expect(out.windows[1]).toMatchObject({ used: 60, span: 86400, aside: true })
+    expect(out.windows[1].amount).toBeUndefined()
+    expect(out.windows[1].limit).toBeUndefined()
+    expect(out.windows[1].display).toBeUndefined()
     serve({ "/billing/meter/get-user-resource-summary": () =>
       ok({ IsPaidUser: false, Packages: [{ CycleTotalCapacity: "500", CycleUsedCapacity: "0" }] }) })
     const cn = await usageOf(WorkBuddyAuthPlugin, { ...auth, domain: "" })
-    // the China card is the model's own, and says its cap is an estimate
-    expect(cn.windows.map((w) => w.name)).toEqual(["Credits", "deepseek-v4.1-flash tokens (est.)"])
-    expect(cn.windows[1]).toMatchObject({ amount: 90_000_000, limit: 2e8, unit: "", aside: true })
+    // the China card is the model's own; its cap stays the 200M estimate
+    expect(cn.windows.map((w) => w.name)).toEqual(["Credits", "免费额度 · DeepSeek V4.1 Flash 1214"])
+    expect(cn.windows[1]).toMatchObject({ used: 45, span: 86400, aside: true })
+    expect(cn.windows[1].amount).toBeUndefined()
   } finally {
     rmSync(ledger, { force: true })
   }

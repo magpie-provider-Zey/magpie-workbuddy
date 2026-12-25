@@ -2379,27 +2379,31 @@ const CN_ESTIMATED_WINDOWS = [
     model: "deepseek-v4.1-flash",
     aliases: ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-sg"],
     cap: 2e8,
-    name: "deepseek-v4.1-flash tokens (est.)",
+    name: "免费额度 · DeepSeek V4.1 Flash 1214",
     short: "~200M",
-    // no unit: the name already says tokens, and magpie's narrow account
-    // cards cut a unit short ("tok…") beside the nine-digit numbers
+    // no unit: the estimate is kept for tests; the card itself shows only
+    // the share and the reset (usage() builds it without amount/limit/unit)
     unit: "",
   },
 ]
-// WorkBuddy AI's window keeps the name it shipped with: there the model is
-// served at x0.00, so "Free model tokens" is what it is. Its aliases carry
-// the free id's public id (deepseek-v4.1-flash-1214, 2026-12-19 id
-// alignment), the paid id's public id (deepseek-v4.1-flash-1214-sg,
-// 2026-12-17 id cleanup) and the legacy id deepseek-v4.1-flash-sg, which
-// still works as a request alias, so magpie's exact match finds every
-// selectable id.
+// 2026-12-26: the cap was 1e8 ("ten days of refusals" in 2025), but this
+// account's ledger shows five WorkBuddy AI windows whose first 429 came
+// after 49.72M / 50.13M / 50.25M / 49.75M / 50.09M tokens counted in
+// (12-20 to 12-26): the free allowance is about 50M, so the old 100M read
+// every share half-size. The name matches the card's free-window label
+// ("免费额度 · <display name>") used for the vendor-reported quota windows.
+// Its aliases carry the free id's public id (deepseek-v4.1-flash-1214,
+// 2026-12-19 id alignment), the paid id's public id
+// (deepseek-v4.1-flash-1214-sg, 2026-12-17 id cleanup) and the legacy id
+// deepseek-v4.1-flash-sg, which still works as a request alias, so magpie's
+// exact match finds every selectable id.
 const FREE_WINDOW_AI = {
   provider: "workbuddy-ai",
   model: "deepseek-v4.1-flash",
   aliases: ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1214-sg", "deepseek-v4.1-flash-sg"],
-  cap: 1e8,
-  name: "Free model tokens",
-  short: "100M",
+  cap: 5e7,
+  name: "免费额度 · DeepSeek V4.1 Flash 1214",
+  short: "50M",
   unit: "tokens",
 }
 const FREE_WINDOW_SPAN = 24 * 3600 * 1000
@@ -2632,10 +2636,27 @@ function recordFreeQuota(site, a, usage, home = homedir()) {
   writeFreeQuota(site, all, home)
 }
 
+// freeWindowName is the card's label for a free model's own window: the
+// catalogue's display name when known, else the site's name for a mapped
+// id, else the raw id. Every free window reads "免费额度 · <name>".
+function freeWindowName(site, raw, catalog = null) {
+  const spec = publicModelOf(site, raw)
+  const ids = [raw, spec?.id, spec?.apiId].filter(Boolean)
+  for (const m of Array.isArray(catalog) ? catalog : []) {
+    if (m && ids.includes(m.id) && typeof m.name === "string" && m.name.trim()) {
+      const name = m.name.trim()
+      // the catalogue writes "Kimi-K3.2-Flash"; the host's model list reads
+      // "Kimi K3.2 Flash" — keep the card's label on the host's side
+      return `免费额度 · ${/\s/.test(name) ? name : name.replace(/-/g, " ")}`
+    }
+  }
+  return `免费额度 · ${spec?.name || raw}`
+}
+
 // freeQuotaWindow is one free model's own window as the vendor reported it:
 // shown and set aside, like the ledger-estimated free window. A model the
 // ledger window already covers is skipped so the card carries one window.
-function freeQuotaWindow(site, entry, covered, now = Date.now()) {
+function freeQuotaWindow(site, entry, covered, now = Date.now(), catalog = null) {
   const raw = typeof entry?.model === "string" ? entry.model.trim() : ""
   const resetAt = atMs(entry?.resetAt)
   const percent = Number(entry?.percent)
@@ -2644,11 +2665,9 @@ function freeQuotaWindow(site, entry, covered, now = Date.now()) {
   const models = [...new Set([raw, spec?.id, spec?.apiId].filter(Boolean))]
   if (models.some((id) => covered?.has(id))) return null
   const used = Math.max(0, Math.min(100, percent))
-  const pct = used >= 10 ? Math.round(used) : Math.round(used * 10) / 10
   return {
-    name: `${raw} free quota`,
+    name: freeWindowName(site, raw, catalog),
     used,
-    display: `${pct}% used`,
     resetsAt: new Date(resetAt).toISOString(),
     span: FREE_WINDOW_SPAN / 1000,
     models,
@@ -2660,13 +2679,13 @@ function freeQuotaWindow(site, entry, covered, now = Date.now()) {
 // account has called, by model name, skipping models the ledger window
 // already covers and windows whose reset has passed. home is a test's way
 // of pointing at another cache folder; nothing else passes it.
-function freeQuotaWindows(site, a, covered, now = Date.now(), home = homedir()) {
+function freeQuotaWindows(site, a, covered, now = Date.now(), home = homedir(), catalog = null) {
   const mine = readFreeQuota(site, home)[accountKeyOf(site, a)]
   if (!mine || typeof mine !== "object" || Array.isArray(mine)) return []
   const entries = Object.values(mine).sort((x, y) => String(x?.model ?? "").localeCompare(String(y?.model ?? "")))
   const out = []
   for (const entry of entries) {
-    const w = freeQuotaWindow(site, entry, covered, now)
+    const w = freeQuotaWindow(site, entry, covered, now, catalog)
     if (w) out.push(w)
   }
   return out
@@ -4861,25 +4880,36 @@ function makePlugin(site) {
           await spare(a, out.windows)
           // each measured model's own window, which the credit meter above
           // does not show: what actually refuses a chat long before the
-          // credits are spent. WorkBuddy AI has one (deepseek, 1e8, ten days
-          // of refusals); the China build's are measured one model at a time
-          // (deepseek at about 2e8, 2026-11-02), each its own card. Shown
-          // only, set aside: the vendor's refusal is what stops a model
-          // (see the window definitions above)
+          // credits are spent. WorkBuddy AI has one (deepseek, 5e7 as of
+          // 2026-12-26: five refusals at 49.7-50.25M); the China build's are
+          // measured one model at a time (deepseek at about 2e8, 2026-11-02),
+          // each its own card. Shown only, set aside: the vendor's refusal is
+          // what stops a model (see the window definitions above)
           {
             const account = a.accountId || a.user || a.uid || ""
             const wins = site.ai ? [FREE_WINDOW_AI] : CN_ESTIMATED_WINDOWS
+            const catalog = catalogCache.peek(cacheKey(a))?.models ?? null
             const covered = new Set()
             for (const win of wins) {
               const rows = freeWindowRows(account, Date.now(), process.cwd(), process.env, homedir(), win)
               const w = rows && freeWindowOf(rows, account, Date.now(), win)
               if (w) {
-                out.windows.push(w)
+                // the card shows the share and the reset only: leaving out
+                // amount / limit / unit / display keeps magpie from drawing
+                // its own "0 / 100,000,000 token" line
+                out.windows.push({
+                  name: w.name,
+                  used: w.used,
+                  resetsAt: w.resetsAt,
+                  span: w.span,
+                  models: w.models,
+                  ...(w.refused ? { refused: true } : { aside: true }),
+                })
                 for (const id of w.models ?? [win.model]) covered.add(id)
               }
             }
             // free models' own windows as the vendor reported them in usage.quota
-            out.windows.push(...freeQuotaWindows(site, a, covered, Date.now()))
+            out.windows.push(...freeQuotaWindows(site, a, covered, Date.now(), homedir(), catalog))
           }
           return { ...out, signIn: said }
         } catch (e) {
@@ -5028,4 +5058,4 @@ async function explained(res) {
 export { SITES, makePlugin }
 
 // for tests
-export const _internal = { makePlugin, atMs, merge, spareFree, heldNewer, refreshed, renew, readDesktop, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, limitOf, normalizeContext, modelTagOf, displayNameOf, isModelAvailable, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, freeQuotaPath, readFreeQuota, writeFreeQuota, recordFreeQuota, freeQuotaWindow, freeQuotaWindows, accountKeyOf, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }
+export const _internal = { makePlugin, atMs, merge, spareFree, heldNewer, refreshed, renew, readDesktop, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, limitOf, normalizeContext, modelTagOf, displayNameOf, isModelAvailable, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, freeQuotaPath, readFreeQuota, writeFreeQuota, recordFreeQuota, freeQuotaWindow, freeQuotaWindows, freeWindowName, accountKeyOf, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }

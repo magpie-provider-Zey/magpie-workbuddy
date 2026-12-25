@@ -19,6 +19,10 @@
   - `src/errors.mjs` / `src/echo-model.mjs` / `src/workbuddy/runtime.mjs`：非 2xx 加 `x-magpie-error-model`（实际发往上游的 id）与 JSON `model` / `error.model`；上游 400 与 `explained` 正文逐字保留只加头；流内超时错误帧带 `error.model`。
   - 测试与文档：新增 `tests/id-audit-20261224.test.mjs`；`tests/community/usage.test.mjs`、`tests/community/declared-images.test.mjs` 从「AI GLM 不收图」改为按实时字段；README / ERROR-CODES / docs/ARCHITECTURE / CHANGELOG 同步。
   - 来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
+- 第九轮本地改动（2026-12-26，免费额度窗口样式统一与国际服 50M 上限修正）：
+  - `src/workbuddy/runtime.mjs`：`FREE_WINDOW_AI.cap` 由 `1e8` 改为 `5e7`（本机账本 5 次国际服 deepseek 首次 429 都在窗口内累计 49.7M～50.25M token）；免费窗口名统一为 `免费额度 · <模型显示名>`（新增 `freeWindowName`，从目录缓存取名）；`usage()` 组装卡片去掉 `amount`/`limit`/`unit`/`display`，只留百分比与重置时间；`usage.quota` 窗口去掉 `display`。
+  - 测试与文档：`tests/community/freewindow.test.mjs`、`tests/community/usage.test.mjs`、`tests/free-quota-20261226.test.mjs` 更新断言；README / CHANGELOG 同步。
+  - 来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
 - 第八轮本地改动（2026-12-26，免费模型独立限额进卡片）：
   - `src/echo-model.mjs`：`rewritePayload` 新增 `onUsage` 回调（成功响应解析后交出 `usage`，不改变是否改写的返回值）；`normalizeSuccessResponse` 透传 `onUsage`，JSON 门槛放宽到含 `usage` / `quota`。
   - `src/workbuddy/runtime.mjs`：从成功响应 `usage.quota` 采集免费模型（`shared_models` 为空数组）的 `percent` / `reset_at`，按账号存 `~/.cache/magpie/workbuddy-free-quota-<site>.json`；`usage()` 追加 `<model> free quota` 只展示窗口（set aside），与账本估算窗口覆盖同一模型时不重复。

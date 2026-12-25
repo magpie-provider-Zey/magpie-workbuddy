@@ -52,12 +52,12 @@ test("a window counts in + cache_read + out", () => {
   const rows = [row("2026-10-20T19:53:48+08:00", { in: 1_000_000, cache: 4_000_000, out: 100_000 }), row("2026-10-20T20:00:00+08:00", { in: 500_000, cache: 2_000_000 })]
   const w = _internal.freeWindowOf(rows, "me@example.com", at("2026-10-20T21:00:00+08:00"))
   expect(w.amount).toBe(7_600_000)
-  expect(w.used).toBeCloseTo(7.6, 6)
+  expect(w.used).toBeCloseTo(15.2, 6)
   expect(w.resetsAt).toBe(iso("2026-10-21T19:53:48+08:00"))
   expect(w.span).toBe(86400)
-  expect(w.limit).toBe(1e8)
+  expect(w.limit).toBe(5e7)
   expect(w.unit).toBe("tokens")
-  expect(w.display).toBe("7.6M / 100M")
+  expect(w.display).toBe("7.6M / 50M")
   // 2026-12-17/12-19: the free id is public as deepseek-v4.1-flash-1214, the
   // paid id as deepseek-v4.1-flash-1214-sg; the legacy -sg id stays a request
   // alias.
@@ -140,8 +140,8 @@ test("the China build counts its own rows against 200M", () => {
   expect(w.used).toBeCloseTo(94.75, 3)
   expect(w.display).toBe("189.5M / ~200M")
   expect(w.resetsAt).toBe(iso("2026-11-03T02:32:00+08:00"))
-  // the card says the cap is an estimate, and names its own model
-  expect(w.name).toBe("deepseek-v4.1-flash tokens (est.)")
+  // the window names its own model under the shared free-allowance label
+  expect(w.name).toBe("免费额度 · DeepSeek V4.1 Flash 1214")
   expect(w.unit).toBe("")
   expect(w.models).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-sg"])
 })
@@ -157,7 +157,7 @@ test("the two builds' rows stay apart over one account", () => {
   ]
   const ai = _internal.freeWindowOf(rows, "me@example.com", at("2026-11-02T12:00:00+08:00"))
   expect(ai.amount).toBe(40_000_000)
-  expect(ai.limit).toBe(1e8)
+  expect(ai.limit).toBe(5e7)
   const cn = _internal.freeWindowOf(rows, "me@example.com", at("2026-11-02T12:00:00+08:00"), _internal.CN_ESTIMATED_WINDOWS[0])
   expect(cn.amount).toBe(98_000_000)
   expect(cn.limit).toBe(2e8)
@@ -286,9 +286,9 @@ test("an account refused under the cap reads full, not 93%", () => {
     row("2026-10-18T19:52:04+08:00", { status: 429, err: `${TIMEOUT_BEFORE_RESET}2026-10-19 19:52:24 UTC+8, alternatively, you can switch to the other models to continue using it.` }),
   ]
   const w = _internal.freeWindowOf(rows, "me@example.com", at("2026-10-18T23:00:00+08:00"))
-  expect(w.amount).toBe(1e8) // the rows sum to 92,792,962
+  expect(w.amount).toBe(5e7) // the rows sum to 92,792,962, over the 50M cap
   expect(w.used).toBe(100)
-  expect(w.display).toBe("100.0M / 100M")
+  expect(w.display).toBe("50.0M / 50M")
   expect(w.resetsAt).toBe(iso("2026-10-19T19:52:24+08:00"))
   expect(w.refused).toBe(true)
 })

@@ -13,7 +13,7 @@ import { _internal } from "../src/workbuddy/runtime.mjs"
 import { normalizeSuccessResponse, rewritePayload } from "../src/echo-model.mjs"
 import { SITES } from "../src/sites.mjs"
 
-const { recordFreeQuota, readFreeQuota, writeFreeQuota, freeQuotaWindow, freeQuotaWindows, freeQuotaPath } = _internal
+const { recordFreeQuota, readFreeQuota, writeFreeQuota, freeQuotaWindow, freeQuotaWindows, freeQuotaPath, freeWindowName } = _internal
 
 const enc = new TextEncoder()
 function streamOf(chunks) {
@@ -70,7 +70,7 @@ test("recordFreeQuota：只记 shared_models 为空的免费模型，过期/付�
   }
 })
 
-test("freeQuotaWindow / freeQuotaWindows：百分比、重置时间、models 含公开 id，按模型名排序并跳过已覆盖与过期", () => {
+test("freeQuotaWindow / freeQuotaWindows：窗口名用目录显示名、百分比、重置时间、models 含公开 id，按模型名排序并跳过已覆盖与过期", () => {
   const site = SITES["workbuddy-ai"]
   const a = { type: "oauth", uid: "u-free-window", accountId: "me@example.com" }
   const home = tempHome()
@@ -89,22 +89,30 @@ test("freeQuotaWindow / freeQuotaWindows：百分比、重置时间、models 含
     all[key]["old-model"] = { model: "old-model", percent: 50, resetAt: 1000 }
     writeFreeQuota(site, all, home)
 
-    const wins = freeQuotaWindows(site, a, new Set(), now, home)
-    assert.deepEqual(wins.map((w) => w.name), ["deepseek-v4.1-flash free quota", "hy4.1-flash free quota", "kimi-k3.2-flash free quota"])
-    const kimi = wins.find((w) => w.name === "kimi-k3.2-flash free quota")
+    const catalog = [
+      { id: "kimi-k3.2-flash", name: "Kimi K3.2 Flash" },
+      { id: "hy4.1-flash", name: "Hy4.1 flash" },
+    ]
+    const wins = freeQuotaWindows(site, a, new Set(), now, home, catalog)
+    assert.deepEqual(wins.map((w) => w.name), ["免费额度 · DeepSeek V4.1 Flash 1214", "免费额度 · Hy4.1 flash", "免费额度 · Kimi K3.2 Flash"])
+    const kimi = wins.find((w) => w.name === "免费额度 · Kimi K3.2 Flash")
     assert.equal(kimi.used, 0.4)
-    assert.equal(kimi.display, "0.4% used")
+    assert.equal(kimi.display, undefined)
     assert.equal(kimi.aside, true)
     assert.equal(kimi.span, 86400)
     assert.equal(kimi.resetsAt, new Date(reset * 1000).toISOString())
     assert.deepEqual(kimi.models, ["kimi-k3.2-flash"])
-    const hy4 = wins.find((w) => w.name === "hy4.1-flash free quota")
-    assert.equal(hy4.display, "12% used")
+    const hy4 = wins.find((w) => w.name === "免费额度 · Hy4.1 flash")
+    assert.equal(hy4.used, 12)
+    // 没有目录显示名时退回模型 id
+    assert.deepEqual(freeQuotaWindows(site, a, new Set(), now, home).map((w) => w.name), ["免费额度 · DeepSeek V4.1 Flash 1214", "免费额度 · hy4.1-flash", "免费额度 · kimi-k3.2-flash"])
+    // 目录里的连字符名按宿主列表写法显示成空格
+    assert.equal(freeWindowName(site, "kimi-k3.2-flash", [{ id: "kimi-k3.2-flash", name: "Kimi-K3.2-Flash" }]), "免费额度 · Kimi K3.2 Flash")
     // deepseek 的 raw id 带出公开 id，账本窗口覆盖任一 id 时不重复出窗
-    const ds = wins.find((w) => w.name === "deepseek-v4.1-flash free quota")
+    const ds = wins.find((w) => w.name === "免费额度 · DeepSeek V4.1 Flash 1214")
     assert.deepEqual(ds.models, ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214"])
-    assert.equal(freeQuotaWindows(site, a, new Set(["deepseek-v4.1-flash-1214"]), now, home).some((w) => w.name.startsWith("deepseek")), false)
-    assert.equal(freeQuotaWindows(site, a, new Set(["kimi-k3.2-flash"]), now, home).some((w) => w.name.startsWith("kimi")), false)
+    assert.equal(freeQuotaWindows(site, a, new Set(["deepseek-v4.1-flash-1214"]), now, home, catalog).some((w) => w.name.includes("DeepSeek")), false)
+    assert.equal(freeQuotaWindows(site, a, new Set(["kimi-k3.2-flash"]), now, home, catalog).some((w) => w.name.includes("Kimi")), false)
     // 另一个账号读不到
     assert.deepEqual(freeQuotaWindows(site, { type: "oauth", uid: "someone-else" }, new Set(), now, home), [])
     // 过期的直接返回 null
@@ -188,8 +196,9 @@ test("loader 成功响应把 usage.quota 落到状态文件，卡片窗口能读
     const key = Object.keys(all)[0]
     assert.equal(key, _internal.accountKeyOf(site, auth))
     assert.deepEqual(Object.values(all[key])[0], { model: "kimi-k3.2-flash", percent: 12, resetAt: reset * 1000 })
-    const wins = freeQuotaWindows(site, auth, new Set(), Date.now(), home)
-    assert.deepEqual(wins.map((w) => [w.name, w.used, w.display, w.aside]), [["kimi-k3.2-flash free quota", 12, "12% used", true]])
+    const wins = freeQuotaWindows(site, auth, new Set(), Date.now(), home, [{ id: "kimi-k3.2-flash", name: "Kimi K3.2 Flash" }])
+    assert.deepEqual(wins.map((w) => ({ name: w.name, used: w.used, aside: w.aside })), [{ name: "免费额度 · Kimi K3.2 Flash", used: 12, aside: true }])
+    assert.equal(wins[0].display, undefined)
     assert.ok(freeQuotaPath(site, home).startsWith(home))
   } finally {
     globalThis.fetch = original

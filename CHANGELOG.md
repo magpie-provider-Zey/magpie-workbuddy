@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.1.8-local.20261226-free-quota-ui — 2026-12-26 免费额度窗口样式统一与国际服 50M 上限修正
+
+- **上限来源核查**：`100,000,000` 不是厂商给的数字——两区目录只有免费↔付费配对（`ModelRateLimitCap.lines`）和「免费额度用完」提示，没有数额；成功响应的 `usage.quota` 只有 `percent` / `reset_at`。旧插件按历史 429 估算写入 `FREE_WINDOW_AI.cap = 1e8`。2026-12-26 复查本机用量账本：国际服 `deepseek-v4.1-flash` 五个窗口的首次 429 都落在窗口内累计 49.72M / 50.13M / 50.25M / 49.75M / 50.09M token（12-20～12-26）→ 实际上限约 50M，`cap` 改为 `5e7`（`short` 改 `50M`）；国服 `2e8` 保持（2026-11-02 实测，近期无国服 429 可复核）。
+- **窗口样式统一**：所有免费窗口改名 `免费额度 · <模型显示名>`（`DeepSeek V4.1 Flash 1214`、`Kimi K3.2 Flash`、`Hy4.1 flash`；显示名从目录缓存取，目录里的连字符写法按宿主列表改成空格，取不到回退站点映射名或模型 id）；`usage()` 组装卡片时不再带 `amount` / `limit` / `unit` / `display`，只留 `used`（百分比）、`resetsAt`、`span`、`models`、`aside`/`refused`，宿主不再把旧估算画成 `0 / 100,000,000 token` 这种行；`usage.quota` 窗口同步去掉 `display`。
+- **测试与文档**：`tests/community/freewindow.test.mjs` 按 50M 上限更新断言；`tests/community/usage.test.mjs`、`tests/free-quota-20261226.test.mjs` 更新窗口名与字段；README「额度」、NOTICE 第九轮同步。
+- **未验证**：GUI 卡片目视确认待重载后由 Zey 看；国服 200M 无近期 429 样本复核。
+
 ## 0.1.8-local.20261226-free-quota — 2026-12-26 免费模型独立限额进卡片
 
 - **2026-12-26 实查两区目录**：两区 `/v3/config` 对比 2026-12-24 快照无新增模型；免费（`x0.00`）为国际版 `hy4.1-flash`（新标）、`kimi-k3.2-flash`、`deepseek-v4.1-flash`（公开 id `deepseek-v4.1-flash-1214`），国服 `hy4.1-flash`（新标）与 `deepseek-v4.1-flash`；`quick-answer` 不在 cli 列表。国服 `kimi-k3.2-flash` 是付费（`x0.10`）。

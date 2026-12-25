@@ -128,8 +128,8 @@
 
 - OAuth 账号（浏览器 / 桌面）读取 `/billing/meter/get-user-resource-summary` 与套餐明细：显示套餐积分 `Credits`、额外积分 `Extra credits`（set aside，仅展示不计入路由占比）、预付积分 `Prepaid credits`；带套餐周期 `resetsAt` 与到期批次 `runsOutAt` / `runsOut`。到期批次按窗口归属：`Credits` 只报套餐积分自己的到期，`Extra credits` 只报额外积分自己的到期，两者互不复制（额外积分窗口 set aside，宿主路由跳过）。
 - 企业账号的 summary 没有套餐时，读取 `/billing/meter/get-enterprise-user-usage` 企业 meter 并显示 `Credits` 窗口。
-- 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。各模型单独的免费窗口（国服窗口 / 国际服 `deepseek` 窗口）各自成卡。额度读数里的 `notModels`（不占积分的免费模型）优先复用插件目录缓存，不额外请求 `/v3/config`；目录读不到时回退该账号上次读到的免费模型表，短暂故障不把免费模型算成计费。
-- 免费模型各自的独立限额来自成功响应的 `usage.quota`（`percent` / `reset_at`，`shared_models` 为空数组），按账号记在 `~/.cache/magpie/workbuddy-free-quota-<site>.json`；卡片为每个未过期的免费模型（如 `hy4.1-flash`、`kimi-k3.2-flash`）追加只展示窗口 `<model> free quota`（已用百分比与重置时间，set aside），与账本估算窗口覆盖同一模型时不重复。付费配对模型（`shared_models` 非空）属于账号共享积分池，不记成免费窗口。
+- 免费模型 / 免费窗口按 magpie 用量账本估算并标 set aside，只用于展示，不作为停止原因；真正拦截以厂商拒绝为准。卡片上每个免费模型一栏，统一叫 `免费额度 · <模型显示名>`（如 `免费额度 · DeepSeek V4.1 Flash 1214`、`免费额度 · Kimi K3.2 Flash`），只显示已用百分比和重置时间，不再显示 token 估算数字。国际服 `deepseek` 上限按 2026-12-20～12-26 五次 429 时窗口内累计约 49.7M～50.25M token 修正为 50M（旧值 100M 高估一倍）；国服 200M 是 2026-11-02 的估算。额度读数里的 `notModels`（不占积分的免费模型）优先复用插件目录缓存，不额外请求 `/v3/config`；目录读不到时回退该账号上次读到的免费模型表，短暂故障不把免费模型算成计费。
+- 免费模型各自的独立限额来自成功响应的 `usage.quota`（`percent` / `reset_at`，`shared_models` 为空数组），按账号记在 `~/.cache/magpie/workbuddy-free-quota-<site>.json`；卡片为每个未过期的免费模型（如 `hy4.1-flash`、`kimi-k3.2-flash`）追加只展示窗口 `免费额度 · <模型显示名>`（已用百分比与重置时间，set aside），与账本估算窗口覆盖同一模型时不重复。付费配对模型（`shared_models` 非空）属于账号共享积分池，不记成免费窗口。
 - API Key 登录：查不到积分，卡片写明 `credits unknown with an API key`，不伪造 0。
 - 读取失败保留登录态，不误标过期。
 
