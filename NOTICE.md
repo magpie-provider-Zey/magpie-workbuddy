@@ -19,6 +19,11 @@
   - `src/errors.mjs` / `src/echo-model.mjs` / `src/workbuddy/runtime.mjs`：非 2xx 加 `x-magpie-error-model`（实际发往上游的 id）与 JSON `model` / `error.model`；上游 400 与 `explained` 正文逐字保留只加头；流内超时错误帧带 `error.model`。
   - 测试与文档：新增 `tests/id-audit-20261224.test.mjs`；`tests/community/usage.test.mjs`、`tests/community/declared-images.test.mjs` 从「AI GLM 不收图」改为按实时字段；README / ERROR-CODES / docs/ARCHITECTURE / CHANGELOG 同步。
   - 来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
+- 第八轮本地改动（2026-12-26，免费模型独立限额进卡片）：
+  - `src/echo-model.mjs`：`rewritePayload` 新增 `onUsage` 回调（成功响应解析后交出 `usage`，不改变是否改写的返回值）；`normalizeSuccessResponse` 透传 `onUsage`，JSON 门槛放宽到含 `usage` / `quota`。
+  - `src/workbuddy/runtime.mjs`：从成功响应 `usage.quota` 采集免费模型（`shared_models` 为空数组）的 `percent` / `reset_at`，按账号存 `~/.cache/magpie/workbuddy-free-quota-<site>.json`；`usage()` 追加 `<model> free quota` 只展示窗口（set aside），与账本估算窗口覆盖同一模型时不重复。
+  - 测试与文档：新增 `tests/free-quota-20261226.test.mjs`；README / CHANGELOG 同步。
+  - 来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
 - 第六轮本地改动（2026-12-19，版本对齐）：`workbuddy` 与 `workbuddy-ai` 的免费模型 `deepseek-v4.1-flash` 对外公开为 `deepseek-v4.1-flash-1214`（显示名 `DeepSeek V4.1 Flash 1214`），上游 `apiId` / `api.id` 仍为 `deepseek-v4.1-flash`，旧 id 保留为请求别名；回显归一、额度窗口别名、静态检查、README 与测试同步。来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
 - 基线快照与可重放补丁集保存在维护者本地补丁目录（不随仓库分发）；重装或升级后先运行 `reapply.ps1`。
 

@@ -2576,6 +2576,102 @@ function tokensShort(n) {
   return String(Math.round(n))
 }
 
+// Free model quotas the vendor reports in a successful chat's usage frame:
+// usage.quota = { model, percent, reset_at, shared_models }. A free model's
+// own window has shared_models: [] (a paid model shares the account's credit
+// pool, which Credits already shows). Kept per account and build in
+// ~/.cache/magpie/workbuddy-free-quota-<site>.json so the card can show each
+// free model's window without another request.
+function freeQuotaPath(site, home = homedir()) {
+  return join(home, ".cache", "magpie", `workbuddy-free-quota-${site.id}.json`)
+}
+
+function readFreeQuota(site, home = homedir()) {
+  try {
+    const all = JSON.parse(readFileSync(freeQuotaPath(site, home), "utf8"))
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeFreeQuota(site, all, home = homedir()) {
+  try {
+    const file = freeQuotaPath(site, home)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(all), { mode: 0o600 })
+  } catch {
+    // an unwritable cache only costs the card its next read, never the chat
+  }
+}
+
+// recordFreeQuota keeps the vendor's percent and reset for a free model's
+// own window from a successful response's usage frame. Paid models (a
+// non-empty shared_models) are the account's credit pool, not a free window.
+function recordFreeQuota(site, a, usage, home = homedir()) {
+  const q = usage?.quota
+  if (!q || typeof q !== "object" || Array.isArray(q)) return
+  if (!Array.isArray(q.shared_models) || q.shared_models.length) return
+  if (q.percent == null) return
+  const model = typeof q.model === "string" ? q.model.trim() : ""
+  const resetAt = atMs(q.reset_at)
+  const percent = Number(q.percent)
+  const now = Date.now()
+  if (!model || !(resetAt > now) || !Number.isFinite(percent)) return
+  const key = accountKeyOf(site, a)
+  const all = readFreeQuota(site, home)
+  const mine = all[key] && typeof all[key] === "object" && !Array.isArray(all[key]) ? { ...all[key] } : {}
+  for (const [m, e] of Object.entries(mine)) {
+    if (!e || !(atMs(e.resetAt) > now)) delete mine[m]
+  }
+  const used = Math.max(0, Math.min(100, percent))
+  const prev = mine[model]
+  if (prev && prev.percent === used && atMs(prev.resetAt) === resetAt) return
+  mine[model] = { model, percent: used, resetAt }
+  all[key] = mine
+  writeFreeQuota(site, all, home)
+}
+
+// freeQuotaWindow is one free model's own window as the vendor reported it:
+// shown and set aside, like the ledger-estimated free window. A model the
+// ledger window already covers is skipped so the card carries one window.
+function freeQuotaWindow(site, entry, covered, now = Date.now()) {
+  const raw = typeof entry?.model === "string" ? entry.model.trim() : ""
+  const resetAt = atMs(entry?.resetAt)
+  const percent = Number(entry?.percent)
+  if (!raw || !(resetAt > now) || entry?.percent == null || !Number.isFinite(percent)) return null
+  const spec = publicModelOf(site, raw)
+  const models = [...new Set([raw, spec?.id, spec?.apiId].filter(Boolean))]
+  if (models.some((id) => covered?.has(id))) return null
+  const used = Math.max(0, Math.min(100, percent))
+  const pct = used >= 10 ? Math.round(used) : Math.round(used * 10) / 10
+  return {
+    name: `${raw} free quota`,
+    used,
+    display: `${pct}% used`,
+    resetsAt: new Date(resetAt).toISOString(),
+    span: FREE_WINDOW_SPAN / 1000,
+    models,
+    aside: true,
+  }
+}
+
+// freeQuotaWindows is the vendor-reported windows of every free model this
+// account has called, by model name, skipping models the ledger window
+// already covers and windows whose reset has passed. home is a test's way
+// of pointing at another cache folder; nothing else passes it.
+function freeQuotaWindows(site, a, covered, now = Date.now(), home = homedir()) {
+  const mine = readFreeQuota(site, home)[accountKeyOf(site, a)]
+  if (!mine || typeof mine !== "object" || Array.isArray(mine)) return []
+  const entries = Object.values(mine).sort((x, y) => String(x?.model ?? "").localeCompare(String(y?.model ?? "")))
+  const out = []
+  for (const entry of entries) {
+    const w = freeQuotaWindow(site, entry, covered, now)
+    if (w) out.push(w)
+  }
+  return out
+}
+
 // ledgerParsed is the rows read last and what they were read for: the file's
 // fingerprint, the account and the instant. A file that has not changed hands
 // back the rows already parsed rather than reading and decoding them again.
@@ -4677,6 +4773,7 @@ function makePlugin(site) {
               native,
               firstChunkTimeoutMs: firstPacketTimeoutMs(),
               idleTimeoutMs: streamIdleTimeoutMs(),
+              onUsage: (usage) => recordFreeQuota(site, a, usage),
             })
             return kept(normalized, renewed ? "renewed" : "kept")
           },
@@ -4772,11 +4869,17 @@ function makePlugin(site) {
           {
             const account = a.accountId || a.user || a.uid || ""
             const wins = site.ai ? [FREE_WINDOW_AI] : CN_ESTIMATED_WINDOWS
+            const covered = new Set()
             for (const win of wins) {
               const rows = freeWindowRows(account, Date.now(), process.cwd(), process.env, homedir(), win)
               const w = rows && freeWindowOf(rows, account, Date.now(), win)
-              if (w) out.windows.push(w)
+              if (w) {
+                out.windows.push(w)
+                for (const id of w.models ?? [win.model]) covered.add(id)
+              }
             }
+            // free models' own windows as the vendor reported them in usage.quota
+            out.windows.push(...freeQuotaWindows(site, a, covered, Date.now()))
           }
           return { ...out, signIn: said }
         } catch (e) {
@@ -4925,4 +5028,4 @@ async function explained(res) {
 export { SITES, makePlugin }
 
 // for tests
-export const _internal = { makePlugin, atMs, merge, spareFree, heldNewer, refreshed, renew, readDesktop, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, limitOf, normalizeContext, modelTagOf, displayNameOf, isModelAvailable, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }
+export const _internal = { makePlugin, atMs, merge, spareFree, heldNewer, refreshed, renew, readDesktop, scopedModelsOf, isChatLike, growthClientOf, startGrowth, GROWTH_CENTER, GROWTH_ORIGIN, readGrowthState, createGrowth, AUTO_COMPENSATION, EXTENDED_CATALOG, compensationHeaders, fetchCompensation, claimCompensation, compensationOf, planCodes, listedExtra, idFor, OFF_TAKEN, replyAfterToolsOn, withDefaultEffort, SMALL_BUDGET, defaultEffortOf, gzipped, FREE_ONLY, PRICE_TTL, keyAccount, remoteConfig, cycleOf, typeUnions, systemAsUser, systemKey, DEFAULT_SYSTEM, EDGE_READS, fitShape, replyAfterTools, AFTER_TOOLS_REFUSED, enterpriseUsageOf, accountName, notDesktop, textOnly, runsOutOf, packagesOf, endOf, enterpriseHeaders, enterpriseOf, liveModels, browserSignIn, withSystem, asReasoning, normalizeToolChoice, fitTools, fitted, renamed, unsaid, FILTER_SAYS, unflagged, usageOf, desktopHeld, explained, REFUSED_HINT, RESTRICTED_HINT, EXHAUSTED_HINT, REFUSED_DOC, commaPaused, commaPausedOn, opened, freeCredits, creditsOf, priceOf, fresh, SITES, renewing, renewed, SESSION, attend, scopeOf, turnKey, conversationKey, signatureOf, isMessages, withoutUnsigned, withoutSignedThinking, prepared, answeredBefore, nativeOf, modelOf, configModels, limitOf, normalizeContext, modelTagOf, displayNameOf, isModelAvailable, freeWindowOf, tokensShort, freeWindowRows, freeWindowLedger, readLedgerTail, pinned, pinning, rowTime, rowAccount, ofAccount, windowOffset, windowReset, CN_ESTIMATED_WINDOWS, FREE_WINDOW_AI, FREE_WINDOW_SPAN, FREE_WINDOW_GAP, FREE_WINDOW_LEAD, freeQuotaPath, readFreeQuota, writeFreeQuota, recordFreeQuota, freeQuotaWindow, freeQuotaWindows, accountKeyOf, checkinOf, API_MESSAGES: NPM_MESSAGES, API_CHAT: NPM }

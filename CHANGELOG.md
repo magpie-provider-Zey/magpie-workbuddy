@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 0.1.8-local.20261226-free-quota — 2026-12-26 免费模型独立限额进卡片
+
+- **2026-12-26 实查两区目录**：两区 `/v3/config` 对比 2026-12-24 快照无新增模型；免费（`x0.00`）为国际版 `hy4.1-flash`（新标）、`kimi-k3.2-flash`、`deepseek-v4.1-flash`（公开 id `deepseek-v4.1-flash-1214`），国服 `hy4.1-flash`（新标）与 `deepseek-v4.1-flash`；`quick-answer` 不在 cli 列表。国服 `kimi-k3.2-flash` 是付费（`x0.10`）。
+- **限额来源**：两区目录 `ModelRateLimitCap.lines` 列免费↔付费配对（`hy4.1-flash`↔`hy4.1-flash-paid`、`kimi-k3.2-flash`↔`kimi-k3.2-flash-paid`、`deepseek-v4.1-flash`↔`deepseek-v4.1-flash-sg`），无显式 cap 数字；每次成功 chat 的最终 `usage` 帧带 `usage.quota = { model, percent, reset_at, shared_models }`——免费模型 `shared_models` 为 `[]`，是该模型自己的约 24h 窗口（实测 `percent: 0`）；付费配对模型 `shared_models` 列二十多个付费模型，是账号级共享积分额度（对应 `Credits`）。
+- **采集与状态**：`src/echo-model.mjs` 的 `rewritePayload` 支持 `onUsage` 回调（SSE 每帧与 JSON 响应解析后触发，即使 model 未改动），`normalizeSuccessResponse` 透传 `onUsage`；`src/workbuddy/runtime.mjs` 新增 `recordFreeQuota` / `readFreeQuota` / `writeFreeQuota` / `freeQuotaWindow` / `freeQuotaWindows`，只记 `shared_models` 为空数组且未过期的免费模型，按账号键存 `~/.cache/magpie/workbuddy-free-quota-<site>.json`（0o600，失败静默），loader 成功路径接上 `onUsage`。
+- **卡片窗口**：`usage()` 在账本估算窗口之后追加每个免费模型的只展示窗口 `<raw model> free quota`（`used` = 厂商 `percent`，`resetsAt` = `reset_at`，`span` 86400，`models` 含 raw id 与公开 id，`aside: true`）；账本窗口已覆盖同一模型（含公开 id 别名）时不重复出窗。
+- **测试**：新增 `tests/free-quota-20261226.test.mjs` 4 项（采集边界、窗口与去重、`onUsage` 在未改写时也触发且不改返回语义、loader 端到端落盘）；Node 304 通过 / 0 失败。
+- **文档**：README「额度」段、NOTICE 第八轮记录。
+- **未验证**：卡片 tooltip 实际显示待重载后目检；`hy4.1-flash` 的 `percent` 实测只有 0，非 0 百分比由离线测试覆盖。
+
 ## 0.1.8-local.20261224-id-audit — 2026-12-24 能力位纠偏与报错带模型 id
 
 - **排查结论（模型 id 映射）**：两区公开 id 与发往上游的 id 映射正确（`deepseek-v4.1-flash-1214` → 上游 `deepseek-v4.1-flash`，`deepseek-v4.1-flash-1214-sg` → `deepseek-v4.1-flash-sg`）；2026-12-24 实发上游 raw id 200、带 1214 后缀 id 上游 11102 service info not found，上游对未知 id 不静默回落。

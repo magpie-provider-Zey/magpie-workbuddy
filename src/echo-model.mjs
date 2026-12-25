@@ -117,6 +117,15 @@ export function rewritePayload(payload, requestedModel, opts = {}) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false
   let changed = rewriteModelFields(payload, requestedModel, opts)
   if (doubleWriteReasoning(payload)) changed = true
+  // 成功响应的 usage（含厂商附带的 quota）交给调用方记录；不改变是否改写的返回值
+  if (typeof opts?.onUsage === "function") {
+    const usage = payload.usage ?? payload.message?.usage
+    if (usage && typeof usage === "object" && !Array.isArray(usage)) {
+      try {
+        opts.onUsage(usage, payload)
+      } catch {}
+    }
+  }
   return changed
 }
 
@@ -134,8 +143,9 @@ export function rewriteSseEvent(event, requestedModel, opts = {}) {
   return rewritePayload(payload, requestedModel, opts) ? JSON.stringify(payload) : null
 }
 
-function maybeInteresting(text) {
-  return text.includes('"model"') || text.includes('"reasoning')
+function maybeInteresting(text, opts) {
+  if (text.includes('"model"') || text.includes('"reasoning')) return true
+  return typeof opts?.onUsage === "function" && (text.includes('"usage"') || text.includes('"quota"'))
 }
 
 const SNIFF_MAX_CHARS = 1024
@@ -370,7 +380,7 @@ async function readTextWithTimeout(res, { firstChunkTimeoutMs = 0, idleTimeoutMs
  */
 export async function normalizeSuccessResponse(
   res,
-  { requestedModel = "", errorModel = "", site = null, native = false, firstChunkTimeoutMs = 0, idleTimeoutMs = 0 } = {},
+  { requestedModel = "", errorModel = "", site = null, native = false, firstChunkTimeoutMs = 0, idleTimeoutMs = 0, onUsage = null } = {},
 ) {
   if (!res || !res.body) return res
   const target = typeof requestedModel === "string" ? canonicalModelIdOf(site, requestedModel.trim()) : ""
@@ -393,7 +403,7 @@ export async function normalizeSuccessResponse(
     const headers = new Headers(res.headers)
     headers.delete("content-length")
     headers.delete("content-encoding")
-    const opts = { site, labels: knownEchoLabelsOf(site) }
+    const opts = { site, labels: knownEchoLabelsOf(site), ...(typeof onUsage === "function" ? { onUsage } : {}) }
     const stream = transformSseStream(res.body, {
       transformEvent: (event) => rewriteSseEvent(event, target, opts),
       padDone: !native,
@@ -415,14 +425,14 @@ export async function normalizeSuccessResponse(
   }
   if (read.text == null) return res
   const text = read.text
-  if (!maybeInteresting(text)) return res
+  if (!maybeInteresting(text, { onUsage })) return res
   let payload
   try {
     payload = JSON.parse(text)
   } catch {
     return res
   }
-  const opts = { site, labels: knownEchoLabelsOf(site) }
+  const opts = { site, labels: knownEchoLabelsOf(site), ...(typeof onUsage === "function" ? { onUsage } : {}) }
   if (!rewritePayload(payload, target, opts)) return res
   const headers = new Headers(res.headers)
   headers.delete("content-length")
