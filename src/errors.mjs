@@ -32,6 +32,8 @@ export const HINTS = Object.freeze({
     "上游找不到这个模型或路由（404）：请在模型列表里重新选择可用的模型；国际版没有 Messages 路由，Claude 模型会走 Chat。",
   rate_limited:
     "上游限流（429 请求过于频繁或并发超限）：已按 Retry-After 做本地冷却，请等待后再试，不要并发重试。",
+  window_limit:
+    "该模型的免费额度已用完（429）：到提示的重置时间后再试，或切换其他模型；其他模型不受影响，不做账号级冷却。",
   risk_control:
     "上游风控拦截（403 风控/账号异常）：这不是登录失效；请暂停并发与重试，等待冷却结束，必要时按 WorkBuddy 提示申诉。",
   content_filtered:
@@ -96,6 +98,12 @@ const PERMISSION_PATTERN =
   /permission|forbidden|not[ _-]?allowed|no access|not entitled|11158|权限不足|无权限|未开通|未授权|企业授权/i
 const QUOTA_PATTERN =
   /credits exhausted|额度已用尽|insufficient.?quota|quota exceeded|余额不足|积分不足|14018|active credit package/i
+// WorkBuddy's free-model window refusal (429): names the reset and says the
+// other models still work ("alternatively, you can switch to the other
+// models"). It is a model's own allowance, not account-wide congestion, so
+// it must not put the whole account in the 60s rate-limit cooldown.
+const WINDOW_PATTERN =
+  /usage exceeds frequency limit|your usage will reset at|使用量已超出频率限制|切换其他模型继续使用/i
 const MODEL_PATTERN =
   /model.*(not found|not exist|not allowed|unavailable)|no such model|route not found|模型不存在|模型不可用|无效模型/i
 
@@ -125,6 +133,9 @@ export function classifyUpstream({ status, text = "", headers = null, error = nu
     return { kind: "model_unavailable", status: 404, retryAfterMs, hint: HINTS.model_unavailable, cooldown: false }
   }
   if (numeric === 429) {
+    if (WINDOW_PATTERN.test(body)) {
+      return { kind: "window_limit", status: 429, retryAfterMs, hint: HINTS.window_limit, cooldown: false }
+    }
     if (QUOTA_PATTERN.test(body)) {
       return { kind: "quota", status: 429, retryAfterMs, hint: HINTS.quota, cooldown: false }
     }
@@ -170,6 +181,8 @@ export function errorCodeOf(kind) {
       return CODES.modelNotFound
     case "rate_limit":
       return CODES.rateLimited
+    case "window_limit":
+      return CODES.rateLimited
     case "risk_control":
       return CODES.upstreamUnavailable
     case "upstream_unavailable":
@@ -185,7 +198,7 @@ export function errorCodeOf(kind) {
 
 export function errorTypeOf(kind) {
   if (kind === "auth_expired") return "authentication_error"
-  if (kind === "quota") return "insufficient_quota"
+  if (kind === "quota" || kind === "window_limit") return "insufficient_quota"
   if (kind === "rate_limit") return "rate_limit_error"
   if (kind === "content_filtered" || kind === "risk_control" || kind === "permission_denied") return "permission_error"
   if (kind === "model_unavailable") return "invalid_request_error"

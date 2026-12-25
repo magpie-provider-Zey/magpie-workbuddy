@@ -19,6 +19,10 @@
   - `src/errors.mjs` / `src/echo-model.mjs` / `src/workbuddy/runtime.mjs`：非 2xx 加 `x-magpie-error-model`（实际发往上游的 id）与 JSON `model` / `error.model`；上游 400 与 `explained` 正文逐字保留只加头；流内超时错误帧带 `error.model`。
   - 测试与文档：新增 `tests/id-audit-20261224.test.mjs`；`tests/community/usage.test.mjs`、`tests/community/declared-images.test.mjs` 从「AI GLM 不收图」改为按实时字段；README / ERROR-CODES / docs/ARCHITECTURE / CHANGELOG 同步。
   - 来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
+- 第十轮本地改动（2026-12-26，模型免费额度用完的 429 不再冻结整个账号）：
+  - `src/errors.mjs`：新增 `WINDOW_PATTERN` 与 `HINTS.window_limit`，把 WorkBuddy 免费模型窗口用完的 429（`usage exceeds frequency limit … reset at …` / `使用量已超出频率限制 … 切换其他模型`）归为 `window_limit`（`cooldown: false`），不再触发账号级限流冷却；code 仍 `rate_limited`、type `insufficient_quota`。
+  - 测试与文档：`tests/errors.test.mjs` 新增分类断言与「另一模型照常 200」loader 测试；README / ERROR-CODES / CHANGELOG 同步。
+  - 来源为作者本人对本插件安装副本的本地改动，不含第三方代码。
 - 第九轮本地改动（2026-12-26，免费额度窗口样式统一与国际服 50M 上限修正）：
   - `src/workbuddy/runtime.mjs`：`FREE_WINDOW_AI.cap` 由 `1e8` 改为 `5e7`（本机账本 5 次国际服 deepseek 首次 429 都在窗口内累计 49.7M～50.25M token）；免费窗口名统一为 `免费额度 · <模型显示名>`（新增 `freeWindowName`，从目录缓存取名）；`usage()` 组装卡片去掉 `amount`/`limit`/`unit`/`display`，只留百分比与重置时间；`usage.quota` 窗口去掉 `display`。
   - 测试与文档：`tests/community/freewindow.test.mjs`、`tests/community/usage.test.mjs`、`tests/free-quota-20261226.test.mjs` 更新断言；README / CHANGELOG 同步。

@@ -45,7 +45,7 @@
 
 ### 错误、冷却与节流
 
-- 429 解析并透传 `Retry-After`（秒或 HTTP 日期），按账号本地冷却（默认 60 秒，封顶 30 分钟，`WORKBUDDY_RATE_LIMIT_COOLDOWN_MS` / `WORKBUDDY_MAX_RATE_LIMIT_COOLDOWN_MS`）；冷却期内直接返回 429，不发上游。
+- 429 解析并透传 `Retry-After`（秒或 HTTP 日期），按账号本地冷却（默认 60 秒，封顶 30 分钟，`WORKBUDDY_RATE_LIMIT_COOLDOWN_MS` / `WORKBUDDY_MAX_RATE_LIMIT_COOLDOWN_MS`）；冷却期内直接返回 429，不发上游。WorkBuddy 的模型免费额度用完 429（`usage exceeds frequency limit … reset at …` / `使用量已超出频率限制 … 切换其他模型`）单独归为 `window_limit`：只提示该模型的重置时间，不做账号级冷却，其他模型照常发上游。
 - 403 拆三类：风控（`risk_control`，指数退避 30 秒起、封顶 10 分钟、成功清零）、内容过滤（`content_filtered`）、权限不足（`permission_denied`）；通过 `X-WorkBuddy-Error-Kind` 响应头与中文 hint 区分，权限与内容不冷却。
 - 402 / 404 / 5xx / Timeout / Abort 给中文 hint；400 与已解释错误保持原行为与上游原文；错误码遵守 `ERROR-CODES.md` 词表。401 登录失效由 runtime 的 `signedOut` / `keyRefused` 处理并保留 `X-Magpie-Sign-In` 状态。
 - 报错归属：所有非 2xx 响应带 `x-magpie-error-model` 头（实际发往上游的模型 id；公开 id 映射后是 raw id），JSON 错误体补顶层 `model` 与 `error.model`（上游已有则不动）；本地冷却 / 超时 / 中止响应、`notAvailable` / `notFree` 与流内超时错误帧同样带 `error.model`。上游 400（如 `prompt is too long`）与已解释错误正文逐字保留，只加头。

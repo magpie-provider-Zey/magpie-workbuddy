@@ -40,6 +40,16 @@ test("classifyUpstream：429 限流 / 403 三类 / 402 / 404 / 5xx / 超时 / �
   assert.equal(classifyUpstream({ status: 429, text: "too many requests", headers: { "retry-after": "9" } }).kind, "rate_limit")
   assert.equal(classifyUpstream({ status: 429, text: "too many requests", headers: { "retry-after": "9" } }).retryAfterMs, 9_000)
   assert.equal(classifyUpstream({ status: 429, text: "credits exhausted" }).kind, "quota")
+  // 免费模型窗口用完的 429 点名重置时间并提示可切换其他模型：不按账号限流冷却
+  const winAi = classifyUpstream({
+    status: 429,
+    text: "WorkBuddy AI: usage exceeds frequency limit, but don't worry, your usage will reset at 2026-12-27 02:07:24 UTC+8, alternatively, you can switch to the other models to continue using it.",
+  })
+  assert.equal(winAi.kind, "window_limit")
+  assert.equal(winAi.cooldown, false)
+  const winCn = classifyUpstream({ status: 429, text: "WorkBuddy: 您的使用量已超出频率限制，将在 2026-11-02 19:17:02 UTC+8 重置，您也可以切换其他模型继续使用。" })
+  assert.equal(winCn.kind, "window_limit")
+  assert.equal(winCn.cooldown, false)
 
   const risk = classifyUpstream({ status: 403, text: '{"code":11140,"msg":"request illegal"}' })
   assert.equal(risk.kind, "risk_control")
@@ -60,7 +70,7 @@ test("classifyUpstream：429 限流 / 403 三类 / 402 / 404 / 5xx / 超时 / �
 })
 
 test("每种分类都有中文 hint，且状态码对应 ERROR-CODES 词表", () => {
-  for (const kind of ["quota", "model_unavailable", "rate_limited", "risk_control", "content_filtered", "permission_denied", "upstream_unavailable", "timeout", "aborted"]) {
+  for (const kind of ["quota", "model_unavailable", "rate_limited", "window_limit", "risk_control", "content_filtered", "permission_denied", "upstream_unavailable", "timeout", "aborted"]) {
     assert.ok(HINTS[kind] && /[一-鿿]/.test(HINTS[kind]), `${kind} 需要中文 hint`)
   }
   assert.equal(CODES.rateLimited, "rate_limited")
@@ -211,6 +221,42 @@ test("两区 loader：429 透传 Retry-After + 本地冷却阻断第二次请求
       assert.ok(Number(second.headers.get("retry-after")) >= 1)
       assert.ok((await second.json()).error.message.includes("限流冷却"))
       assert.equal(fake.count(), 1, "冷却期内不该再发上游")
+    } finally {
+      fake.restore()
+    }
+  }
+})
+
+test("两区 loader：模型免费额度用完的 429 不触发账号冷却，其他模型照常发上游", async () => {
+  const { WorkBuddyAuthPlugin, WorkBuddyAIAuthPlugin } = await import("../index.mjs")
+  const cases = [
+    [WorkBuddyAuthPlugin, SITES.workbuddy, "WorkBuddy: 您的使用量已超出频率限制，将在 2026-11-02 19:17:02 UTC+8 重置，您也可以切换其他模型继续使用。", "hy4.1-flash"],
+    [WorkBuddyAIAuthPlugin, SITES["workbuddy-ai"], "WorkBuddy AI: usage exceeds frequency limit, but don't worry, your usage will reset at 2026-12-27 02:07:24 UTC+8, alternatively, you can switch to the other models to continue using it.", "kimi-k3.2-flash"],
+  ]
+  for (const [plugin, site, text, other] of cases) {
+    const fake = fakeFetchSequence((_url, _init, count) => {
+      if (count === 1) return new Response(text, { status: 429, headers: { "content-type": "text/plain" } })
+      return new Response(
+        `data: {"model":"${other}","choices":[{"index":0,"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      )
+    })
+    try {
+      const hooks = await plugin({ client: {} })
+      const opts = await hooks.auth.loader(async () => authFor(site))
+      const call = (model) =>
+        opts.fetch(`${site.endpoint}/v2/chat/completions`, {
+          method: "POST",
+          body: JSON.stringify({ model, reasoning_effort: "low", stream: true, messages: [{ role: "user", content: "hi" }] }),
+        })
+      const first = await call("deepseek-v4.1-flash-1214")
+      assert.equal(first.status, 429)
+      assert.equal(first.headers.get(KIND_HEADER), "window_limit")
+      assert.ok((await first.text()).includes("免费额度已用完"))
+      const second = await call(other)
+      assert.equal(second.status, 200, "另一模型的请求不该被账号冷却挡住")
+      assert.equal(fake.count(), 2)
+      await second.text()
     } finally {
       fake.restore()
     }

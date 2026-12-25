@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 0.1.8-local.20261226-window-limit-cooldown — 2026-12-26 模型免费额度用完的 429 不再冻结整个账号
+
+- **问题**：WorkBuddy 的免费模型额度用完回 429（`usage exceeds frequency limit … reset at …` / `使用量已超出频率限制 … 切换其他模型`），旧判定落到 `rate_limit` 并调用 `gate.noteRateLimit(accountKey)`，把整个账号冷却默认 60 秒；国际版 deepseek 429 后马上请求 kimi-k3.2-flash / hy4.1-flash 都被本地 429 冷却挡住（「账号处于限流冷却，请 50/35 秒后再试」），与厂商文案「可切换其他模型继续使用」相反。
+- **改动**：`src/errors.mjs` 新增 `WINDOW_PATTERN` 与 `HINTS.window_limit`，429 先判 `window_limit`（`cooldown: false`，code 仍 `rate_limited`、type `insufficient_quota`）；`classifyResponse` 不对其记账号冷却，其他模型照常发上游。
+- **测试**：`tests/errors.test.mjs` 新增两区文案的分类断言（`window_limit`、`cooldown: false`）与「第一次 429 后另一模型仍 200、上游收到 2 次」loader 测试；hint 词表断言加 `window_limit`。
+- **文档**：README「错误、冷却与节流」、ERROR-CODES 429 行与 `rate_limited` 行、NOTICE 第十轮。
+- **验证**：真实上游经插件 loader（stream）实测：`deepseek-v4.1-flash-1214` 回 429，`x-workbuddy-error-kind: window_limit`，正文带新提示「该模型的免费额度已用完（429）…不做账号级冷却」；同一 loader 紧接着 `kimi-k3.2-flash` 回 200。经 3426 网关的复测因 magpie 网关自身对已用完窗口做「到重置前不再问」缓存，未在网关层复现。
+
 ## 0.1.8-local.20261226-free-quota-ui — 2026-12-26 免费额度窗口样式统一与国际服 50M 上限修正
 
 - **上限来源核查**：`100,000,000` 不是厂商给的数字——两区目录只有免费↔付费配对（`ModelRateLimitCap.lines`）和「免费额度用完」提示，没有数额；成功响应的 `usage.quota` 只有 `percent` / `reset_at`。旧插件按历史 429 估算写入 `FREE_WINDOW_AI.cap = 1e8`。2026-12-26 复查本机用量账本：国际服 `deepseek-v4.1-flash` 五个窗口的首次 429 都落在窗口内累计 49.72M / 50.13M / 50.25M / 49.75M / 50.09M token（12-20～12-26）→ 实际上限约 50M，`cap` 改为 `5e7`（`short` 改 `50M`）；国服 `2e8` 保持（2026-11-02 实测，近期无国服 429 可复核）。
